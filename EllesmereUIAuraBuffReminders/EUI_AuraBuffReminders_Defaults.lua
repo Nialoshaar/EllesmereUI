@@ -73,6 +73,7 @@ end
 
 local defaults = {
     profile = {
+        restock = {},
         display = {
             iconShape = "none",
             remindersEnabled = true,
