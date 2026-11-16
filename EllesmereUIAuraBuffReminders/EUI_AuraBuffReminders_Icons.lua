@@ -280,11 +280,16 @@ function EABR.GetIconTextOverlay(f)
     return overlay
 end
 
-local function BuildVisualIcon(name, parent)
+local function BuildVisualIcon(name, parent, preview)
     local f = CreateFrame("Frame", name, parent)
     f:SetSize(ICON_SIZE, ICON_SIZE)
-    f:SetFrameStrata(GetStrata())
-    f:SetFrameLevel(120)
+    if preview then
+        f:SetFrameStrata(parent:GetFrameStrata())
+        f:SetFrameLevel(parent:GetFrameLevel() + 1)
+    else
+        f:SetFrameStrata(GetStrata())
+        f:SetFrameLevel(120)
+    end
     f:Hide()
     local icon = f:CreateTexture(nil, "ARTWORK")
     icon:SetAllPoints(); icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)

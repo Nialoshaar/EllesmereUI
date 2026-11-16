@@ -423,6 +423,70 @@ local function RestockTooltip(icon)
     return heading .. "\n\n" .. EllesmereUI.L("In Your Bags") .. "\n" .. table.concat(lines, "\n")
 end
 
+local function GetReminderTexture(reminder)
+    return (reminder.subclass == FOOD_DRINK and I.Tex(reminder.spell)) or reminder.texture
+end
+
+local function IsPreviewReminderEnabled(reminder, restock)
+    if reminder == elixirs then
+        return EABR.FOREVER and next(restock.elixirs) ~= nil
+    end
+    return (reminder ~= wellFedFood or EABR.FOREVER) and restock[reminder.key] == true
+end
+
+function ns.RenderRestockPreview(container, width)
+    if not db then return 0 end
+    local p = db.profile.display
+    local restock = db.profile.restock
+    local icons = container._restockPreviewIcons
+    if not icons then
+        icons = {}
+        container._restockPreviewIcons = icons
+    end
+    local count = 0
+    for _, reminder in ipairs(reminders) do
+        if IsPreviewReminderEnabled(reminder, restock) then
+            count = count + 1
+        elseif icons[reminder.key] then
+            icons[reminder.key]:Hide()
+        end
+    end
+    if count == 0 then return 0 end
+    local w, h = GetIconSize()
+    local spacing = math.min(p.iconSpacing or 8, width / (count * 2))
+    local fit = math.min(1, math.max(1, width - 32 - (count - 1) * spacing) / (count * w))
+    w, h = w * fit, h * fit
+    local step = w + spacing
+    local x = -(count - 1) * step / 2
+    I.SetCachedOutline(nil)
+    for _, reminder in ipairs(reminders) do
+        if IsPreviewReminderEnabled(reminder, restock) then
+            local icon = icons[reminder.key]
+            if not icon then
+                icon = I.BuildVisualIcon(nil, container, true)
+                icons[reminder.key] = icon
+                icon:SetMouseClickEnabled(false)
+                EABR.SetIconHighlight(icon, false)
+                EABR.ApplyIconTooltipData(icon, { label = reminder.label() })
+            end
+            icon:SetSize(w, h)
+            icon:ClearAllPoints()
+            icon:SetPoint("CENTER", container, "CENTER", x, 0)
+            icon:SetAlpha(p.opacity or 1)
+            icon._icon:SetTexture(GetReminderTexture(reminder))
+            icon._icon:SetDesaturated(reminder == junk)
+            I.SetVisualIconText(icon, nil, true)
+            EABR.ApplyIconBorder(icon, false)
+            local sampleBadge = (reminder == bagSpace or reminder == junk) and "3" or nil
+            EABR.ApplyIconBagCount(icon, 3, false, nil, sampleBadge)
+            I.ApplyGlow(icon, p)
+            icon:Show()
+            x = x + step
+        end
+    end
+    return math.max(80, h + 32)
+end
+
 local function RenderReminder(reminder, p, w, h, x)
     local icon = reminder.icon
     if not icon then
@@ -449,7 +513,7 @@ local function RenderReminder(reminder, p, w, h, x)
         reminder.badgeDirty = true
     end
     if reminder.badgeDirty then
-        local texture = (reminder.subclass == FOOD_DRINK and I.Tex(reminder.spell)) or reminder.texture
+        local texture = GetReminderTexture(reminder)
         if texture ~= reminder.iconTexture then
             reminder.iconTexture = texture
             icon._icon:SetTexture(texture)

@@ -3746,7 +3746,27 @@ initFrame:SetScript("OnEvent", function(self)
         return math.abs(y)
     end
 
+    local restockPreview
+    local function UpdateRestockPreview()
+        if restockPreview and restockPreview:GetParent() then
+            EllesmereUI:SetContentHeaderHeightSilent(ns.RenderRestockPreview(restockPreview, restockPreview:GetWidth()))
+        end
+    end
+
+    local function BuildRestockHeader(header, width)
+        if not ns.RenderRestockPreview then return 0 end
+        if not restockPreview then
+            restockPreview = Pool.Keep(CreateFrame("Frame", nil, header))
+        else
+            restockPreview:SetParent(header)
+        end
+        restockPreview:SetAllPoints(header)
+        restockPreview:Show()
+        return ns.RenderRestockPreview(restockPreview, width)
+    end
+
     local function BuildRestockPage(parent, y)
+        if not EllesmereUI._prebuilding then EllesmereUI:SetContentHeader(BuildRestockHeader) end
         local W = EllesmereUI.Widgets
         parent._showRowDivider = true
         local _, h = W:SectionHeader(parent, "RESTOCK", y)
@@ -3757,6 +3777,7 @@ initFrame:SetScript("OnEvent", function(self)
                      setValue=function(v)
                          local p = DB(); if not p then return end; p.restock[key] = v
                          RefreshAll()
+                         UpdateRestockPreview()
                          EllesmereUI:RefreshPage()
                      end }
         end
@@ -3839,6 +3860,7 @@ initFrame:SetScript("OnEvent", function(self)
                         if not p then return end
                         p.restock.elixirs[key] = enabled and true or nil
                         RefreshAll()
+                        UpdateRestockPreview()
                     end,
                     function() EllesmereUI:RefreshPage() end, nil, nil, nil, nil, { countLabel = true })
                 PP.Point(dropdown, "RIGHT", region, "RIGHT", -20, 0)
@@ -3874,13 +3896,16 @@ initFrame:SetScript("OnEvent", function(self)
             end
         end,
         getHeaderBuilder = function(pageName)
+            if pageName == PAGE_RESTOCK then return BuildRestockHeader end
             if pageName == PAGE_REMINDERS and not FOREVER then
                 return _previewHeaderBuilder
             end
             return nil
         end,
         onPageCacheRestore = function(pageName)
-            if pageName == PAGE_REMINDERS and not FOREVER then
+            if pageName == PAGE_RESTOCK then
+                UpdateRestockPreview()
+            elseif pageName == PAGE_REMINDERS and not FOREVER then
                 UpdatePreviewHeader()
                 -- Refresh hint visibility never recreate here, just show/hide
                 local dismissed = IsPreviewHintDismissed()
