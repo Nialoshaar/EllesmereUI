@@ -2059,34 +2059,47 @@ initFrame:SetScript("OnEvent", function(self)
                 end
                 return values, order
             end
-            local function HandRow(label, field, values, order)
+            local function ClassChoiceRow(label, tableKey, field, values, order)
                 return { type="dropdown", label=label, values=values, order=order, ddWidth=200,
                   get=function()
-                      local f = FDB(); local t = f and f.weaponHands and f.weaponHands[class]
-                      return t and t[field] or "auto"
+                      local f = FDB(); local choices = f and f[tableKey]
+                      local choice = choices and choices[class]
+                      if field then choice = choice and choice[field] end
+                      return choice or "auto"
                   end,
                   set=function(v)
                       local f = FDB(); if not f then return end
-                      f.weaponHands = f.weaponHands or {}
-                      local t = f.weaponHands[class]
-                      if not t then t = {}; f.weaponHands[class] = t end
-                      t[field] = v ~= "auto" and v or nil
+                      local choices = f[tableKey]
+                      if not choices then choices = {}; f[tableKey] = choices end
+                      local value = v ~= "auto" and v or nil
+                      if field then
+                          local t = choices[class]
+                          if not t then t = {}; choices[class] = t end
+                          t[field] = value
+                      else
+                          choices[class] = value
+                      end
                       RefreshAll()
                   end }
             end
-            local function BuildWeaponCog(rgn, title, enabledField, rows)
+            local function BuildForeverConsumableCog(rgn, title, enabledField, rows, prefix)
+                local lowRank = prefix .. "LowRank"
+                local hideNoItem = prefix .. "HideNoItem"
+                local showBelow = prefix .. "ShowBelow"
                 rows[#rows + 1] = { type="dropdown", label="Rank to Use", ddWidth=200,
                   values={ high = "Highest Owned", low = "Lowest Owned" }, order={ "high", "low" },
-                  get=function() local f = FDB(); return f and f.weaponLowRank and "low" or "high" end,
-                  set=function(v) local f = FDB(); if f then f.weaponLowRank = v == "low"; RefreshAll() end end }
+                  get=function() local f = FDB(); return f and f[lowRank] and "low" or "high" end,
+                  set=function(v) local f = FDB(); if f then f[lowRank] = v == "low"; RefreshAll() end end }
                 rows[#rows + 1] = { type="toggle", label="Hide When None in Bags",
-                  tooltip="Hides a reminder when you have none of its item in your bags.\nOff: a chosen item still shows, greyed out. Auto only ever picks items you have.\nA warlock's Firestone or Spellstone shows its Create spell instead.",
-                  get=function() local f = FDB(); return not f or f.weaponHideNoItem ~= false end,
-                  set=function(v) local f = FDB(); if f then f.weaponHideNoItem = v; RefreshAll() end end }
+                  tooltip=prefix == "flask" and EllesmereUI.L("Hides the reminder when the selected flask is missing. Turn off to show it greyed out. Auto only picks owned flasks.")
+                      or "Hides a reminder when you have none of its item in your bags.\nOff: a chosen item still shows, greyed out. Auto only ever picks items you have.\nA warlock's Firestone or Spellstone shows its Create spell instead.",
+                  get=function() local f = FDB(); return not f or f[hideNoItem] ~= false end,
+                  set=function(v) local f = FDB(); if f then f[hideNoItem] = v; RefreshAll() end end }
                 rows[#rows + 1] = { type="slider", label="Show Below (Minutes)", min=0, max=10, step=1,
-                  tooltip="Show a reminder before a poison, imbue, stone or oil runs out.\n0 = only once it has run out.\n1-10 = when it has less than this many minutes left.",
-                  get=function() local f = FDB(); return f and f.weaponShowBelow or 1 end,
-                  set=function(v) local f = FDB(); if f then f.weaponShowBelow = v; RefreshAll() end end }
+                  tooltip=prefix == "flask" and EllesmereUI.L("Show a reminder before the active flask runs out. 0 = only after it expires.")
+                      or "Show a reminder before a poison, imbue, stone or oil runs out.\n0 = only once it has run out.\n1-10 = when it has less than this many minutes left.",
+                  get=function() local f = FDB(); return f and f[showBelow] or 1 end,
+                  set=function(v) local f = FDB(); if f then f[showBelow] = v; RefreshAll() end end }
                 EllesmereUI.BuildInlineCog(rgn, {
                     title = title,
                     disabled = function() local f = FDB(); return not (f and f[enabledField] == true) end,
@@ -2182,9 +2195,9 @@ initFrame:SetScript("OnEvent", function(self)
                 },
             })
             if imbueIdx then
-                local rows = { HandRow(rogue and "Main Hand Poison" or "Main Hand Imbue", "mhImbue", imbueValues, imbueOrder) }
-                if offHand then rows[2] = HandRow(rogue and "Off Hand Poison" or "Off Hand Imbue", "ohImbue", imbueValues, imbueOrder) end
-                BuildWeaponCog(selfRegions[imbueIdx], imbueLabel, "weaponImbue", rows)
+                local rows = { ClassChoiceRow(rogue and "Main Hand Poison" or "Main Hand Imbue", "weaponHands", "mhImbue", imbueValues, imbueOrder) }
+                if offHand then rows[2] = ClassChoiceRow(rogue and "Off Hand Poison" or "Off Hand Imbue", "weaponHands", "ohImbue", imbueValues, imbueOrder) end
+                BuildForeverConsumableCog(selfRegions[imbueIdx], imbueLabel, "weaponImbue", rows, "weapon")
             end
             if sacrificeIdx then
                 local title = _G._EABR_SpellName(18788, "Demonic Sacrifice")
@@ -2383,16 +2396,26 @@ initFrame:SetScript("OnEvent", function(self)
             })
             do
                 local tempValues, tempOrder = WeaponChoices(false)
-                local rows = { HandRow("Main Hand Stone or Oil", "mhTemp", tempValues, tempOrder) }
-                if offHand then rows[2] = HandRow("Off Hand Stone or Oil", "ohTemp", tempValues, tempOrder) end
-                BuildWeaponCog(stonesRow._rightRegion, "Weapon Stones and Oils", "weapon", rows)
+                local rows = { ClassChoiceRow("Main Hand Stone or Oil", "weaponHands", "mhTemp", tempValues, tempOrder) }
+                if offHand then rows[2] = ClassChoiceRow("Off Hand Stone or Oil", "weaponHands", "ohTemp", tempValues, tempOrder) end
+                BuildForeverConsumableCog(stonesRow._rightRegion, "Weapon Stones and Oils", "weapon", rows, "weapon")
             end
 
             local elixirs = ElixirsSlot()
             local elixirsRow
-            elixirsRow, h = W:DualRow(parent, y, elixirs, EllesmereUI.BlankRowCfg())
+            local flasksLabel = EllesmereUI.L("Flasks")
+            elixirsRow, h = W:DualRow(parent, y, elixirs, WeaponToggle(flasksLabel,
+                EllesmereUI.L("Reminds you when a flask is missing. Click to use the shown flask. With Action Picker enabled, right-click to choose a flask."),
+                "flask"))
             y = y - h
             DressElixirsSlot(elixirsRow._leftRegion, class, elixirs)
+            local flaskValues, flaskOrder = { auto = "Auto", off = "Off" }, { "auto", "off" }
+            for _, flask in ipairs(ns.FvFlasks or {}) do
+                flaskValues[flask.key] = _G._EABR_SpellName(flask.aura, flask.name)
+                flaskOrder[#flaskOrder + 1] = flask.key
+            end
+            local flaskRow = ClassChoiceRow(EllesmereUI.L("Flask to Use"), "flaskChoiceByClass", nil, flaskValues, flaskOrder)
+            BuildForeverConsumableCog(elixirsRow._rightRegion, flasksLabel, "flask", { flaskRow }, "flask")
 
             -- No preview header here, so no click-to-scroll mappings to wire.
             return math.abs(y)

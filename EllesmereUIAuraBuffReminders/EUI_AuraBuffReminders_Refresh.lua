@@ -891,6 +891,106 @@ local function FvLatestAuraExpiration(ids)
     return latest
 end
 
+if EABR.FOREVER then
+    ns.FvFlasks = {
+        { key = "titans", name = "Flask of the Titans", aura = 17626, items = { 13510 } },
+        { key = "distilledWisdom", name = "Flask of Distilled Wisdom", aura = 17627, items = { 13511 } },
+        { key = "supremePower", name = "Flask of Supreme Power", aura = 17628, items = { 13512 } },
+        { key = "chromaticResistance", name = "Flask of Chromatic Resistance", aura = 17629, items = { 13513 } },
+    }
+end
+
+local flaskPickerOverride
+function EABR.SelectForeverFlaskAction(picker, id)
+    if picker.choice == "off" then
+        local fo = picker.profile
+        if not fo.flaskPickerByClass then fo.flaskPickerByClass = {} end
+        fo.flaskPickerByClass[picker.class] = id
+    else
+        picker.selectedID = id
+        flaskPickerOverride = picker
+    end
+end
+
+local function CollectForeverFlask(missing, fo, class, restricted)
+    local override = flaskPickerOverride
+    flaskPickerOverride = nil
+    local dismissKey = "forever:flask"
+    local choice = fo.flaskChoiceByClass and fo.flaskChoiceByClass[class] or "auto"
+    local manual = choice == "off"
+    local pickerEnabled = fo.pickerEnabled == true
+    if _dismissedUntilLoad[dismissKey] or (manual and not pickerEnabled) then return end
+
+    local itemID, fallbackItem, actions
+    for _, flask in ipairs(ns.FvFlasks) do
+        if manual or choice == "auto" or choice == flask.key then
+            if not manual then
+                if not itemID then
+                    local _, owned = FvAvailable(flask, fo.flaskLowRank == true)
+                    itemID = owned
+                end
+                if choice == flask.key and fo.flaskHideNoItem == false then
+                    fallbackItem = flask.items[#flask.items]
+                end
+            end
+            if pickerEnabled then
+                for _, id in ipairs(flask.items) do
+                    local count = CachedGetItemCount(id)
+                    if count > 0 then
+                        actions = actions or {}
+                        actions[id] = count
+                    end
+                end
+            elseif itemID then
+                break
+            end
+        end
+    end
+    if not (itemID or fallbackItem or actions) then return end
+
+    -- Any active flask in the list controls the one reminder's countdown.
+    local left
+    for _, flask in ipairs(ns.FvFlasks) do
+        if restricted and not EABR.IsRuntimeNonSecret(flask.aura) then return end
+        local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, flask.aura)
+        if not ok or isSecret(aura) then return end
+        if aura then
+            local expiration = FvAuraExpiration(aura)
+            if not expiration then return end
+            left = expiration - GetTime()
+            break
+        end
+    end
+    local minutes = fo.flaskShowBelow or 1
+    if not FvNeeds(left, minutes > 0 and minutes * 60 or nil) then return end
+
+    local picker
+    if actions then
+        picker = { profile = fo, class = class, choice = choice, actions = actions }
+        if manual then
+            local saved = fo.flaskPickerByClass and fo.flaskPickerByClass[class]
+            itemID = saved and actions[saved] and saved or nil
+        elseif override and override.profile == fo and override.class == class
+            and override.choice == choice and actions[override.selectedID] then
+            itemID = override.selectedID
+            flaskPickerOverride = override
+        end
+    end
+    local e = AcquireEntry()
+    e.foreverFlask = picker
+    e.tooltipItem = itemID or fallbackItem
+    e.texture = (e.tooltipItem and C_Item.GetItemIconByID(e.tooltipItem))
+        or C_Item.GetItemIconByID(ns.FvFlasks[1].items[1]) or 134400
+    e.bagCount = itemID and CachedGetItemCount(itemID) or 0
+    e.desaturated = not itemID
+    e.mode = itemID and "macro" or "texture"
+    if itemID then e.macro = EABR.ForeverFoodMacro(itemID) end
+    if left then e.expireAt, e.expireTotal = GetTime() + left, left end
+    e.label = EllesmereUI.L("Flasks")
+    e.cat, e.dismissKey = "forever", dismissKey
+    missing[#missing + 1] = e
+end
+
 local function FvWeaponPickerActions(choice, isImbue, class, wcat)
     local actions
     for _, buff in ipairs(EABR.FV_WEAPON_BUFFS) do
@@ -1723,6 +1823,10 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
     local wantImbue = selfShows and fo.weaponImbue == true and EABR.FvClassHasImbue(GetPlayerClass()) or false
     local wantTemp = itemShows and fo.weapon == true or false
     EABR.FvSyncWeaponEvents(wantImbue or wantTemp)
+    local flaskChoice = fo and fo.flaskChoiceByClass and fo.flaskChoiceByClass[playerClass]
+    local wantFlask = itemShows and not inPvP and playerClass and fo.flask == true
+        and not _dismissedUntilLoad["forever:flask"] and (flaskChoice ~= "off" or fo.pickerEnabled == true)
+    if not wantFlask then flaskPickerOverride = nil end
     local wantBag = itemShows and fo.sleepingBag == true and not inPvP
     local sleepBag = wantBag and EABR.FvSleepingBagOwned()
     -- The Arcane Censer, in dungeons only: its buff is read first, and the
@@ -1747,7 +1851,7 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
     end
     -- A plain boolean: censer is the item ID, and the listener's sync compares by value.
     local bagListen = (wantImbue or wantTemp or sleepBag or (censer and true) or statConsumableNeeded
-        or statWaitsForItem) or false
+        or statWaitsForItem or wantFlask) or false
     EABR.FvSyncSleepBagWatch(wantBag and not sleepBag and not EABR._fvMaxLevel
         and not bagListen or false)
     EABR.FvSyncCenserWatch(censerMissing and not censer and not bagListen or false)
@@ -1936,6 +2040,7 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
         if coveredIDs then EABR.CollectClassBuffs(missing, fo, auraLock, ids, GetPlayerClass()) end
     end
     EABR.CollectForeverWeapons(missing, fo, GetPlayerClass(), wantImbue, wantTemp)
+    if wantFlask then CollectForeverFlask(missing, fo, playerClass, auraLock) end
     if not selfShows then return end
     local groups = fo.customGroups
     if groups and groups[1] then
@@ -2203,6 +2308,7 @@ end
 -- re-arms them.
 function EABR.FvStandDown(keepSleepProgress)
     wipe(weaponPickerOverrides)
+    flaskPickerOverride = nil
     SyncCampfireWatch(false)
     EABR.SyncForeverFoodWatch(false)
     EABR.FvSyncGroupWatch(nil, false)

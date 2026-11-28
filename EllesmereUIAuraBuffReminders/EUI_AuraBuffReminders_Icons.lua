@@ -1412,7 +1412,7 @@ local function GetOrCreateIcon(index)
             ShowForeverGroupMenu(self)
         elseif button == "RightButton" and self._campfireAddonPicker and not InCombat() then
             ShowCampfireAddonMenu(self)
-        elseif button == "RightButton" and (self._foreverFood or self._foreverWeapon or self._foreverStatItems) and not InCombat() then
+        elseif button == "RightButton" and (self._foreverFood or self._foreverWeapon or self._foreverFlask or self._foreverStatItems) and not InCombat() then
             ShowForeverItemMenu(self)
         end
     end)
@@ -1704,12 +1704,13 @@ ShowForeverItemMenu = function(btn)
     local profile = db.profile
     local fo = profile.forever
     local weapon = btn._foreverWeapon
+    local flask = btn._foreverFlask
     local statItems = btn._foreverStatItems
     local automaticItem = btn._foreverStatAutomaticItem
     local statFamily = btn._foreverStatFamily
     local statGroup = btn._foreverStatGroup
     local class = statItems and GetPlayerClass()
-    local items = weapon and weapon.actions or statItems or btn._foreverFood
+    local items = weapon and weapon.actions or flask and flask.actions or statItems or btn._foreverFood
     if not items then return end
     local ids = {}
     -- The collector reuses the stat item table, so keep the counts shown by this menu.
@@ -1726,6 +1727,11 @@ ShowForeverItemMenu = function(btn)
             return fo[weapon.enabledField] == true and btn._foreverWeapon == weapon and GetPlayerClass() == weapon.class
                 and (hands and hands[weapon.field] or "auto") == weapon.choice
                 and GetInventoryItemID("player", weapon.slot) == weapon.weaponID
+        end
+        if flask then
+            local choices = fo.flaskChoiceByClass
+            return fo.flask == true and btn._foreverFlask == flask and GetPlayerClass() == flask.class
+                and (choices and choices[flask.class] or "auto") == flask.choice
         end
         if statItems then
             if not class or GetPlayerClass() ~= class or btn._foreverStatItems ~= statItems
@@ -1757,6 +1763,11 @@ ShowForeverItemMenu = function(btn)
         end
         local count = C_Item.GetItemCount(id)
         if not count or count <= 0 then return end
+        if flask then
+            EABR.SelectForeverFlaskAction(flask, id)
+            if _G._EABR_RequestRefresh then _G._EABR_RequestRefresh() end
+            return
+        end
         if statItems then
             local pin = id ~= automaticItem and id or nil
             if statFamily then

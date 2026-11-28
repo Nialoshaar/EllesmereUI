@@ -260,6 +260,10 @@ if EABR.FOREVER then
         weaponLowRank = false,
         weaponHideNoItem = true,
         weaponShowBelow = 1,
+        flask = false,
+        flaskLowRank = false,
+        flaskHideNoItem = true,
+        flaskShowBelow = 1,
         weaponHands = {},
         -- Action Picker: right-clicking a spell group or class buff reminder
         -- with more than one spell picks the spell its click casts, and the
