@@ -303,7 +303,8 @@ local function ApplyTopDivider()
     tex:SetHeight(onePixel)
     local eg = EllesmereUI and EllesmereUI.ELLESMERE_GREEN
     local r, g, b = (eg and eg.r) or 0.047, (eg and eg.g) or 0.824, (eg and eg.b) or 0.624
-    tex:SetColorTexture(r, g, b, 1)
+    -- At the Header Line's Opacity (its cog).
+    tex:SetColorTexture(r, g, b, EQT.GetLineAlpha())
     tex:Show()
 end
 
@@ -434,14 +435,12 @@ local function ResizeBGToContent()
     bg:SetPoint("TOPRIGHT", anchorFrame, anchorPoint .. "RIGHT", 11, topOfs)
     bg:SetPoint("BOTTOM",   lowest,      "BOTTOM",               0, bottomSpacing - 15)
     bg._lastLowest = lowest
+    -- A Corner Radius whose drawn radius the new size changes fits again.
+    EQT.RefitChrome(bg)
 end
 EQT.ResizeBGToContent = ResizeBGToContent
 
-function EQT.ApplyBorder(cfg)
-    if _bgFrame and ns.ApplyTrackerBorder then ns.ApplyTrackerBorder(_bgFrame, cfg or EQT.DB(), _bgFrame._tex, GetTracker()) end
-end
-
-function EQT.ApplyBackground(skipBorder)
+function EQT.ApplyBackground()
     local bg = EnsureBG()
     if not bg then return end
     local cfg = EQT.DB()
@@ -449,10 +448,17 @@ function EQT.ApplyBackground(skipBorder)
     local g = cfg.bgG or 0
     local b = cfg.bgB or 0
     local a = cfg.bgAlpha or 0.5
-    bg._tex:SetColorTexture(r, g, b, a)
+    -- Flat, or with its Gradient (bgGradientEnabled / Dir / Color, off by
+    -- default) from the background color to the gradient's, both at the
+    -- background's opacity.
+    local gc = cfg.bgGradientColor
+    EllesmereUI.Gradient.Solid(bg._tex,
+        cfg.bgGradientEnabled and (cfg.bgGradientDir == "VERTICAL" and "VERTICAL" or "HORIZONTAL") or nil,
+        r, g, b, a, gc and gc.r or 0.20, gc and gc.g or 0.20, gc and gc.b or 0.80, a)
     ResizeBGToContent()
     ApplyTopDivider()
-    if not skipBorder then EQT.ApplyBorder(cfg) end
+    -- Its border and Corner Radius (off by default: EQT.ApplyChrome).
+    EQT.ApplyChrome(bg, bg._tex, bg._divider)
 end
 
 -- Force Quest Tracker on Screen: when the saved preference is on, keep the
@@ -479,7 +485,13 @@ function EQT.InitVisibility()
     -- Live-update the top accent divider when the user changes UI Accent Color
     -- (no background, so no divider, under the stock styles).
     if not EQT.Blizz() and EllesmereUI and EllesmereUI.RegAccent then
-        EllesmereUI.RegAccent({ type = "callback", fn = ApplyTopDivider })
+        EllesmereUI.RegAccent({ type = "callback", fn = function()
+            ApplyTopDivider()
+            -- An Accent Colored border follows the accent too.
+            if _bgFrame and EQT.DB().bgBorderColorMode == "accent" then
+                EQT.ApplyChrome(_bgFrame, _bgFrame._tex, _bgFrame._divider)
+            end
+        end })
     end
 
     -- After init, sync BG to the tracker's current shown state. On /reload

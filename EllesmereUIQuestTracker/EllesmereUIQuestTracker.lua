@@ -10,7 +10,7 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 -- Blizzard_ObjectiveTracker has loaded.
 -------------------------------------------------------------------------------
 local addonName, ns = ...
-if not (EllesmereUI and EllesmereUI._ModuleNS and EllesmereUI.NewCombatQueue and EllesmereUI.CharData) then EUI_CLIENT_BLOCKED = true; return end -- stale-parent guard: a partially updated install (old parent, new child) goes dormant via the line-1 failsafe instead of erroring (its per-character data is in the parent's roster: CharData)
+if not (EllesmereUI and EllesmereUI._ModuleNS and EllesmereUI.NewCombatQueue and EllesmereUI.CharData and EllesmereUI.Gradient and EllesmereUI.MakeTooltipLook and EllesmereUI.ShowTooltipFrame and EllesmereUI.HideTooltipFrame and EllesmereUI.TooltipFontScale and EllesmereUI.Motion and EllesmereUI.CloseWindow and EllesmereUI.RoundCorners and EllesmereUI.RoundedRadiusCap) then EUI_CLIENT_BLOCKED = true; return end -- stale-parent guard: a partially updated install (old parent, new child) goes dormant via the line-1 failsafe instead of erroring (its per-character data is in the parent's roster: CharData; the background's Gradient paints through its Gradient; the WoW Forever tracker's quest card takes the tooltip look and fade through MakeTooltipLook, ShowTooltipFrame, HideTooltipFrame and TooltipFontScale; Relaxed Animations folds the WoW Forever tracker through its Motion, and Quest Details closes through its CloseWindow; its Corner Radius rounds through RoundCorners and refits by RoundedRadiusCap)
 EllesmereUI._ModuleNS[addonName] = ns  -- LOD options files read this module ns via the registry
 ns.CombatQueue = EllesmereUI.NewCombatQueue(CreateFrame("Frame"))
 
@@ -60,8 +60,6 @@ local QT_DEFAULTS = {
             bgB                  = 0.035,
             bgAlpha              = 0.75,
             showTopLine          = true,
-            trackerBorderTexture = "solid",
-            trackerBorderSize    = 0,
 
             -- Text colors. All apply via SetTextColor on their respective
             -- FontStrings (titles, objective lines, focus override).
@@ -96,10 +94,39 @@ local function EnsureDB()
     return _qtDB
 end
 
+-- Move saved fork border settings to the built-in background controls.
+local function MigrateQuestBorder(c)
+    if c.trackerBorderTexture == nil and c.trackerBorderSize == nil and c.trackerBorderSizePx == nil
+        and c.trackerBorderColor == nil and c.trackerBorderColorMode == nil and c.trackerBorderAlpha == nil
+        and c.trackerBorderBehind == nil and c.trackerBorderOffsetX == nil and c.trackerBorderOffsetY == nil
+        and c.trackerBorderShiftX == nil and c.trackerBorderShiftY == nil
+        and c.trackerBorderRadius == nil and c.trackerBorderCorners == nil then return end
+    if c.bgBorderTexture == nil and c.bgBorderSize == nil and c.bgBorderColor == nil then
+        local style = c.trackerBorderTexture or "solid"
+        local color = c.trackerBorderColor or EllesmereUI.GetBorderStyleSelectDefaults(style)
+        c.bgBorderTexture, c.bgBorderSize, c.bgBorderSizePx = style, c.trackerBorderSize, c.trackerBorderSizePx
+        c.bgBorderColorMode = c.trackerBorderColorMode
+        c.bgBorderColor = { r = color.r, g = color.g, b = color.b, a = c.trackerBorderAlpha or 1 }
+        c.bgBorderOffsetX, c.bgBorderOffsetY = c.trackerBorderOffsetX, c.trackerBorderOffsetY
+        c.bgBorderShiftX, c.bgBorderShiftY = c.trackerBorderShiftX, c.trackerBorderShiftY
+        c.bgBorderBehind = c.trackerBorderBehind
+        if c.bgBorderBehind == nil and style == "shadow" then c.bgBorderBehind = true end
+    end
+    if c.bgCornerRadius == nil then
+        c.bgCornerRadius, c.bgCornerMask = c.trackerBorderRadius, c.trackerBorderCorners
+    end
+    c.trackerBorderTexture, c.trackerBorderSize, c.trackerBorderSizePx = nil, nil, nil
+    c.trackerBorderColor, c.trackerBorderColorMode, c.trackerBorderAlpha = nil, nil, nil
+    c.trackerBorderOffsetX, c.trackerBorderOffsetY, c.trackerBorderShiftX, c.trackerBorderShiftY = nil, nil, nil, nil
+    c.trackerBorderBehind, c.trackerBorderRadius, c.trackerBorderCorners = nil, nil, nil
+end
+
 function EQT.DB()
     local d = EnsureDB()
     if d and d.profile and d.profile.questTracker then
-        return d.profile.questTracker
+        local cfg = d.profile.questTracker
+        MigrateQuestBorder(cfg)
+        return cfg
     end
     -- Fallback when the persistent DB isn't ready yet (login races, profile
     -- switch windows, spec swaps). Must contain `enabled=true` + a valid
@@ -114,131 +141,6 @@ end
 
 function EQT.Cfg(k) return EQT.DB()[k] end
 function EQT.Set(k, v) EQT.DB()[k] = v end
-
--- Keep the existing tracker usable if only the child addon has been updated.
-if EllesmereUI.ApplySecretSafeBorderStyle and EllesmereUI.BorderPx and EllesmereUI.GetClassColor
-    and EllesmereUI.GetBorderDefaults and EllesmereUI.GetBorderStyleSelectDefaults and EllesmereUI.GetBorderTextureDropdown then
-    if EllesmereUI.RegisterBorderDefaults and EllesmereUI.BORDER_DEFAULTS_FRAMES then
-        EllesmereUI.RegisterBorderDefaults("questtracker", EllesmereUI.BORDER_DEFAULTS_FRAMES)
-    end
-    if EllesmereUI.RoundCorners and EllesmereUI.ApplyBorderStyle then
-        ns.TrackerBorderCanRound = EllesmereUI.RoundedStyleOK
-    end
-
-    function ns.TrackerBorderBehind(cfg)
-        local behind = cfg.trackerBorderBehind
-        if behind ~= nil then return behind end
-        return cfg.trackerBorderTexture == "shadow"
-    end
-
-    local defaultTexture, defaultColor
-    function ns.GetTrackerBorderRGB(cfg, mode)
-        if mode == "class" then
-            local color = EllesmereUI._playerClass and EllesmereUI.GetClassColor(EllesmereUI._playerClass)
-            if color then return color.r, color.g, color.b end
-            return 1, 1, 1
-        end
-        local color = mode ~= "default" and cfg.trackerBorderColor
-        if not color then
-            local texture = cfg.trackerBorderTexture or "solid"
-            if defaultTexture ~= texture then
-                defaultTexture = texture
-                defaultColor = EllesmereUI.GetBorderStyleSelectDefaults(texture)
-            end
-            color = defaultColor
-        end
-        return color.r, color.g, color.b
-    end
-
-    function ns.ApplyTrackerBorder(owner, cfg, background, tracker)
-        local size = cfg.trackerBorderSize or 0
-        local border = owner._questBorder
-        local radius = cfg.trackerBorderRadius or 0
-        if size <= 0 and radius <= 0 and (not border or not (border:IsShown() or border._questRounded)) then return end
-        local texture = cfg.trackerBorderTexture or "solid"
-        local textured = texture ~= "solid" and texture ~= ""
-        local rounded = radius > 0 and cfg.trackerBorderCorners ~= 0
-            and ns.TrackerBorderCanRound and ns.TrackerBorderCanRound(texture)
-        if size <= 0 and not rounded and (not border or not (border:IsShown() or border._questRounded)) then return end
-        local backdrop = textured and size > 0 and EllesmereUI.ApplyBorderStyle ~= nil
-        if backdrop or rounded then
-            -- BackdropTemplate needs ordinary dimensions, while the rounded
-            -- texture path can use secret dimensions but needs readable anchors.
-            local ok, w, h = pcall(owner.GetSize, owner)
-            if not ok then return end
-            backdrop = backdrop and not (issecretvalue and (issecretvalue(w) or issecretvalue(h)))
-                and type(w) == "number" and type(h) == "number"
-        end
-        if not border then
-            border = CreateFrame("Frame", nil, owner)
-            border:SetAllPoints()
-            owner._questBorder = border
-        end
-        local level = owner:GetFrameLevel()
-        local strata = (tracker or owner):GetFrameStrata()
-        if textured then
-            if ns.TrackerBorderBehind(cfg) then
-                -- A level-zero background has no lower level in its own strata.
-                if level == 0 then strata = "BACKGROUND" end
-                level = math.max(0, level - 1)
-            else
-                level = (tracker or owner):GetFrameLevel() + 10
-            end
-        end
-        if border:GetFrameStrata() ~= strata then border:SetFrameStrata(strata) end
-        if border:GetFrameLevel() ~= level then border:SetFrameLevel(level) end
-        local r, g, b = ns.GetTrackerBorderRGB(cfg, cfg.trackerBorderColorMode)
-        local alpha = cfg.trackerBorderAlpha or 1
-        local px = EllesmereUI.BorderPx(cfg.trackerBorderSizePx, size, texture)
-        local ox, oy = cfg.trackerBorderOffsetX, cfg.trackerBorderOffsetY
-        local sx, sy = cfg.trackerBorderShiftX, cfg.trackerBorderShiftY
-        if border._questRounded and not rounded then
-            EllesmereUI.RoundCorners(owner, 0)
-        end
-        local secretGlow = not backdrop and rounded and textured and size > 0
-            and EllesmereUI.ROUND_CORNERS_SECRET_GLOW and EllesmereUI.SecretBorderGeometry ~= nil
-        if backdrop then
-            if not border._questBackdrop then
-                EllesmereUI.ApplySecretSafeBorderStyle(border, border, 0, 0, 0, 0, 1, "solid")
-            end
-            EllesmereUI.ApplyBorderStyle(border, size, r, g, b, alpha, texture, ox, oy, sx, sy,
-                "questtracker", size, nil, px)
-        elseif secretGlow then
-            if not border._questSecretGlow then
-                EllesmereUI.ApplySecretSafeBorderStyle(border, border, 0, 0, 0, 0, 1, "solid")
-                border:Show()
-            end
-        else
-            EllesmereUI.ApplySecretSafeBorderStyle(border, border, size, r, g, b, alpha, texture, ox, oy, sx, sy,
-                "questtracker", size, nil, px)
-        end
-        border._questBackdrop = backdrop
-        border._questSecretGlow = secretGlow
-        border._questRounded = rounded
-        if rounded then
-            local opts = border._questRoundOpts
-            if not opts then
-                opts = { border = border, roots = {}, textures = { background } }
-                border._questRoundOpts = opts
-            end
-            opts.style, opts.corners = texture, cfg.trackerBorderCorners
-            if secretGlow then
-                local glow = border._questGlowSettings
-                if not glow then
-                    glow = { addonKey = "questtracker" }
-                    border._questGlowSettings = glow
-                end
-                glow.size, glow.style, glow.px = size, texture, px
-                glow.offsetX, glow.offsetY, glow.shiftX, glow.shiftY = ox, oy, sx, sy
-                glow.r, glow.g, glow.b, glow.a = r, g, b, alpha
-                opts.secretGlow = glow
-            else
-                opts.secretGlow = nil
-            end
-            EllesmereUI.RoundCorners(owner, radius, opts)
-        end
-    end
-end
 
 -- The style this module RENDERS this session: "eui" | "blizzard" | "classic".
 -- Read from the real profile once and latched for the session (a live profile
@@ -306,6 +208,134 @@ function EQT.Blizz() return ns.QT_Style() ~= "eui" end
 function EQT.Classic() return ns.QT_Style() == "classic" end
 
 -------------------------------------------------------------------------------
+-- The background's border and Corner Radius, on both trackers' backgrounds:
+-- the Blizzard tracker's background of ours (EllesmereUIQuestTracker_
+-- Visibility.lua) and the WoW Forever custom tracker's (EllesmereUIQuestTracker_
+-- Custom.lua), each through EQT.ApplyChrome from its EQT.ApplyBackground.
+-- Off by default, new keys only (no defaults entry):
+--   bgBorderSize       the step, 0..4 (unset = 0: no border)
+--   bgBorderSizePx     its exact pixel size (EllesmereUI.BorderPx)
+--   bgBorderTexture    the style (unset = Solid)
+--   bgBorderColorMode  "custom", "accent" or "class" (unset = custom)
+--   bgBorderColor      { r, g, b, a } (unset = white; an unset opacity is 0.18
+--                      for Custom, 0.5 for Accent and Class)
+--   bgCornerRadius     0..16 (unset = square): the background's fill and top
+--                      line and the border round together, on the Solid, Glow
+--                      and Shadow styles only (EllesmereUI.RoundedStyleOK)
+-- The border is a frame of ours over the background, built the first time a
+-- size is set; only the background's own textures take a mask. Nothing is
+-- built or run while both are unset.
+-------------------------------------------------------------------------------
+local chrome = setmetatable({}, { __mode = "k" })  -- host -> { border, t1, t2, rounded, drawn }
+local anyRounded = false
+local ROUND = { roots = {}, textures = {} }
+local RING = { roots = {} }
+
+-- The radius RoundCorners draws on host at its size now (nil while the size
+-- reads secret or is not laid out).
+local function DrawnRadius(host, radius)
+    local w, h = host:GetSize()
+    if not w or not h or EllesmereUI.IsSecret(w) or EllesmereUI.IsSecret(h) then return nil end
+    return EllesmereUI.RoundedRadiusCap(radius, w, h)
+end
+
+function EQT.BorderStyle(c)
+    local t = c.bgBorderTexture
+    return (t == nil or t == "") and "solid" or t
+end
+
+function EQT.BorderRGBA(c)
+    local mode = c.bgBorderColorMode or "custom"
+    local col = c.bgBorderColor
+    local a = col and col.a
+    if a == nil then a = mode == "custom" and 0.18 or 0.5 end
+    if mode == "accent" then
+        local r, g, b = EllesmereUI.GetAccentColor()
+        return r, g, b, a
+    elseif mode == "class" then
+        local _, class = UnitClass("player")
+        local cc = EllesmereUI.GetClassColor(class)
+        return cc.r, cc.g, cc.b, a
+    end
+    return col and col.r or 1, col and col.g or 1, col and col.b or 1, a
+end
+
+function EQT.CornerRadius(c)
+    local r = tonumber(c.bgCornerRadius) or 0
+    if r < 1 or not EllesmereUI.RoundedStyleOK(EQT.BorderStyle(c)) then return 0 end
+    return math.min(math.floor(r), EllesmereUI.ROUNDED_MAX_RADIUS)
+end
+
+-- host: the background frame (ours, an ancestor of t1 and t2); t1, t2: its
+-- fill and its top line.
+function EQT.ApplyChrome(host, t1, t2)
+    local c = EQT.DB()
+    local style = EQT.BorderStyle(c)
+    local size = tonumber(c.bgBorderSize) or 0
+    local px = c.bgBorderSizePx and EllesmereUI.BorderPx(c.bgBorderSizePx, size, style) or nil
+    -- Drawn as ApplyBorderStyle draws: Solid by its size, a texture by its step.
+    local drawn
+    if style == "solid" then drawn = (px or size) > 0 else drawn = size > 0 end
+    local radius = EQT.CornerRadius(c)
+    local st = chrome[host]
+    if not st then
+        if not drawn and radius == 0 then return end
+        st = {}
+        chrome[host] = st
+    end
+    st.t1, st.t2 = t1, t2
+    local border = st.border
+    if drawn and not border then
+        border = CreateFrame("Frame", nil, host)
+        border:SetAllPoints(host)
+        border:EnableMouse(false)
+        st.border = border
+    end
+    if border then
+        if c.bgBorderBehind ~= nil then
+            local level = host:GetFrameLevel()
+            border:SetFrameLevel(c.bgBorderBehind and math.max(0, level - 1) or level + 1)
+        end
+        local r, g, b, a = EQT.BorderRGBA(c)
+        EllesmereUI.ApplyBorderStyle(border, drawn and size or 0, r, g, b, a, style,
+            c.bgBorderOffsetX, c.bgBorderOffsetY, c.bgBorderShiftX, c.bgBorderShiftY,
+            "questtracker", size, nil, drawn and px or nil)
+    end
+    if radius > 0 or st.rounded then
+        -- The background rounds to its own edge, under the ring (the fill shows
+        -- through a translucent ring and the top line keeps its pixel, as on
+        -- the square background), and the ring rounds on an owner of its own
+        -- (the border frame: nothing of the body inside it).
+        ROUND.style, ROUND.corners = style, c.bgCornerMask
+        ROUND.textures[1], ROUND.textures[2] = t1, t2
+        EllesmereUI.RoundCorners(host, radius, ROUND)
+        ROUND.textures[1], ROUND.textures[2] = nil, nil
+        if border then
+            RING.border, RING.style, RING.corners = border, style, c.bgCornerMask
+            EllesmereUI.RoundCorners(border, drawn and radius or 0, RING)
+            RING.border = nil
+        end
+        st.rounded = radius > 0 or nil
+    end
+    -- RoundCorners keeps the radius under half the host's short side as it
+    -- reads now: the radius it drew is kept, and a resize that changes it
+    -- fits the background again (EQT.RefitChrome): one still small here (its
+    -- content not laid out yet) that grows, or one folded down to its header.
+    -- One tracker background exists per session, so one flag serves.
+    st.drawn = radius > 0 and DrawnRadius(host, radius) or nil
+    anyRounded = radius > 0
+end
+
+-- The trackers' resize passes: a rounded background whose drawn radius would
+-- differ at its size now is fitted again (one test while none is rounded).
+function EQT.RefitChrome(host)
+    if not anyRounded then return end
+    local st = chrome[host]
+    if not (st and st.rounded) then return end
+    if DrawnRadius(host, EQT.CornerRadius(EQT.DB())) ~= st.drawn then EQT.ApplyChrome(host, st.t1, st.t2) end
+end
+
+-------------------------------------------------------------------------------
 -- Cross-module suppression API. Other EUI modules (e.g. M+ Timer preview
 -- mode) can call _EQT_SetSuppressed(key, true) to temporarily hide our
 -- tracker. Suppression stacks across callers.
@@ -370,10 +400,7 @@ _G._EQT_RefreshAll = function()
     -- Before ApplyBackground: the BG's top anchor depends on whether the
     -- master header is suppressed.
     if EQT.ApplyMasterHeaderVisibility then EQT.ApplyMasterHeaderVisibility() end
-    if EQT.ApplyBackground then
-        -- The custom restyle has already reapplied its border.
-        EQT.ApplyBackground(ns.UseCustomTracker() and EQT.RestyleAll ~= nil)
-    end
+    if EQT.ApplyBackground then EQT.ApplyBackground() end
     if EQT.ApplyForceOnScreen then EQT.ApplyForceOnScreen() end
     if EQT.SyncPosition then EQT.SyncPosition() end
     -- The hotkey is a per-profile setting backed by an override binding, so a
