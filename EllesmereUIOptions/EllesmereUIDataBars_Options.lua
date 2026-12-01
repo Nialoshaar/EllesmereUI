@@ -240,6 +240,7 @@ initFrame:SetScript("OnEvent", function(self)
             cancelText = "Cancel",
             onConfirm = function()
                 ns.DeleteBar(cfg.id)
+                EllesmereUI._UndoWipe()
                 local p = Profile()
                 local bars = ns.BarsInOrder()
                 if p and bars[1] then p.selectedBarId = bars[1].id end
@@ -574,6 +575,7 @@ initFrame:SetScript("OnEvent", function(self)
                     item:SetScript("OnClick", function()
                         menu:Hide()
                         local p = Profile()
+                        if p and p.selectedBarId ~= item._bar.id then EllesmereUI._UndoWipe() end
                         if p then p.selectedBarId = item._bar.id end
                         HardRefresh()
                     end)
@@ -1796,6 +1798,7 @@ initFrame:SetScript("OnEvent", function(self)
                 parent     = parent,
                 keys       = { "auto", "even" },
                 labels     = { auto = "Auto Sized", even = "Even Split" },
+                undo       = true,   -- one value: cfg.sizingMode
                 width      = BTN_W * 2,
                 square     = true,
                 height     = BTN_H,
@@ -3655,7 +3658,7 @@ initFrame:SetScript("OnEvent", function(self)
                             s.hiddenItems = s.hiddenItems or {}
                             s.hiddenItems[key] = not value
                             Apply()
-                        end, nil, 10, true)
+                        end, nil, 10, true, nil, nil, { undo = true })
                     EllesmereUI.PanelPP.Point(dropdown, "RIGHT", region, "RIGHT", -20, 0)
                     region._control = dropdown
                     region._lastInline = nil
@@ -3871,7 +3874,7 @@ initFrame:SetScript("OnEvent", function(self)
                         end,
                         function(k, v)
                             if v then s[k] = true else s[k] = false end
-                        end)
+                        end, nil, nil, nil, nil, nil, { undo = true })
                     EllesmereUI.PanelPP.Point(cbDD, "RIGHT", rightRgn, "RIGHT", -20, 0)
                     rightRgn._control = cbDD
                     rightRgn._lastInline = nil
@@ -3913,7 +3916,7 @@ initFrame:SetScript("OnEvent", function(self)
                         function(k, v)
                             if v then s[k] = true else s[k] = false end
                             Apply()
-                        end)
+                        end, nil, nil, nil, nil, nil, { undo = true })
                     EllesmereUI.PanelPP.Point(cbDD, "RIGHT", leftRgn, "RIGHT", -20, 0)
                     leftRgn._control = cbDD
                     leftRgn._lastInline = nil
@@ -3979,7 +3982,7 @@ initFrame:SetScript("OnEvent", function(self)
                             if v then s[k] = true else s[k] = false end
                             Apply()
                         end,
-                        { setOrder = function(keys) ns.SetMicroMenuOrder(s, keys); Apply() end })
+                        { undoDeep = function() return s end, undoAfter = function() Apply() end, setOrder = function(keys) ns.SetMicroMenuOrder(s, keys); Apply() end })
                     EllesmereUI.PanelPP.Point(cbDD, "RIGHT", leftRgn, "RIGHT", -20, 0)
                     leftRgn._control = cbDD
                     leftRgn._lastInline = nil
