@@ -115,7 +115,11 @@ local function GetPandemicGlowSpeed()
     return (p and p.pandemicGlowSpeed) or defaults.pandemicGlowSpeed
 end
 ns.GetPandemicGlowSpeed = GetPandemicGlowSpeed
+-- WoW Forever has no pandemic window (a refresh carries no time over there, so the game
+-- never opens one): the glow is off whatever is saved, and its options are not built.
+ns.NP_PANDEMIC_NONE = EllesmereUI.IS_FOREVER == true
 function ns.GetPandemicGlow()
+    if ns.NP_PANDEMIC_NONE then return false end
     local v = p and p.pandemicGlow
     if v == nil then v = defaults.pandemicGlow end
     return v == true
@@ -213,7 +217,7 @@ do
         out = out or {}
         local idx = ns.GetDispelGlowStyle()
         -- Blizzard Border sits outside the view and keeps Blizzard's own art
-        -- until a colour is picked (ns.GetDispelBorderColor); Blizzard
+        -- until a color is picked (ns.GetDispelBorderColor); Blizzard
         -- Pandemic Border is always drawn untinted.
         if idx == EllesmereUI.Glows.STEALABLE_BORDER then
             out.style = idx
@@ -233,9 +237,9 @@ do
         out.bgR, out.bgG, out.bgB = bgc and bgc.r, bgc and bgc.g, bgc and bgc.b
         return out
     end
-    -- Blizzard Border tint: the glow colour, except the untouched default gold
+    -- Blizzard Border tint: the glow color, except the untouched default gold
     -- (the profile merge fills the key, so it is compared, not nil-tested)
-    -- keeps Blizzard's own stealable art. Per-type colours always tint.
+    -- keeps Blizzard's own stealable art. Per-type colors always tint.
     ns.GetDispelBorderColor = function(dispelType)
         local r, g, b = ns.GetDispelGlowColor(dispelType)
         if dispelType and ns.GetDispelGlowUseTypeColor() then return r, g, b end
@@ -314,15 +318,21 @@ function ns.LayoutCastBar(plate, footprintW, castH)
     -- Snap to whole physical pixels at the plate's own scale (nameplates have their own scale
     -- stack, not UIParent's) so the health-bottom/cast-top gap stays constant instead of
     -- oscillating +/-1px as the plate slides to fractional screen positions.
-    if offsetY ~= 0 and PP then
+    local offsetX = ns.GetCastBarOffsetX()
+    if (offsetY ~= 0 or offsetX ~= 0) and PP then
         local plateES = plate:GetEffectiveScale()
         local onePx = (plateES and plateES > 0) and (PP.perfect / plateES) or (PP.mult or 1)
         offsetY = math.floor(offsetY / onePx + 0.5) * onePx
+        offsetX = math.floor(offsetX / onePx + 0.5) * onePx
     end
-    plate.cast:SetPoint("TOPLEFT", plate.health, "BOTTOMLEFT", shiftX, offsetY)
-    -- The cast bar's bottom edge below the health bar's: the bottom text slots
-    -- drop by this while a cast shows (PlaceSlotText). Clamped at 0, so a cast
-    -- bar raised above the health bar never lifts them.
+    plate._castOffsetX = offsetX
+    plate.cast:SetPoint("TOPLEFT", plate.health, "BOTTOMLEFT", shiftX + offsetX, offsetY)
+    -- The cast bar's bottom edge below the health bar's. Read by the bottom
+    -- text slots, which drop by it while a cast shows (PlaceSlotText), by the
+    -- Bottom class resource, which dodges the cast bar only while it is below
+    -- 0 (UpdateClassPowerOnPlate), and by the full-size cast icon's push
+    -- (NP_FullIconPush). Clamped at 0, so a cast bar raised above the health
+    -- bar never lifts them.
     plate._castDrop = math.min(0, offsetY - castH)
     if ns._npBottomUsed and plate.AnchorBottomTexts and plate.cast:IsShown() then
         plate:AnchorBottomTexts()
@@ -359,12 +369,14 @@ function ns.LayoutCastIcon(plate, castH)
         -- size: anchored to the same points the health/cast borders use, they pixel-snap
         -- together and shift as ONE unit instead of rounding independently. SetWidth keeps it
         -- square (height is fixed by the top/bottom anchors = side).
+        -- The top corner follows the cast bar's X offset, as the bottom one does.
         icon:SetWidth(side)
+        local barX = plate._castOffsetX or 0
         if onRight then
-            icon:SetPoint("TOPLEFT", plate.health, "TOPRIGHT", xOff, yOff)
+            icon:SetPoint("TOPLEFT", plate.health, "TOPRIGHT", xOff + barX, yOff)
             icon:SetPoint("BOTTOMLEFT", plate.cast, "BOTTOMRIGHT", xOff, yOff)
         else
-            icon:SetPoint("TOPRIGHT", plate.health, "TOPLEFT", xOff, yOff)
+            icon:SetPoint("TOPRIGHT", plate.health, "TOPLEFT", xOff + barX, yOff)
             icon:SetPoint("BOTTOMRIGHT", plate.cast, "BOTTOMLEFT", xOff, yOff)
         end
     else
@@ -376,6 +388,9 @@ function ns.LayoutCastIcon(plate, castH)
             icon:SetPoint("TOPRIGHT", plate.cast, "TOPLEFT", xOff, yOff)
         end
     end
+    -- A cast glow art showing on this plate goes around the icon (the cast file, which loads
+    -- after this one).
+    if ns.NP_PlaceCastGlowArt then ns.NP_PlaceCastGlowArt(plate) end
 end
 
 -- How far the cast icon protrudes past the bar edge, plus that side ("left"/"right"). The
@@ -483,10 +498,6 @@ local function GetRaidMarkerSize()
     return ns.NP_ElementSize("raidmarker")
 end
 ns.GetRaidMarkerSize = GetRaidMarkerSize
-local function GetRaidMarkerYOffset()
-    return 0
-end
-ns.GetRaidMarkerYOffset = GetRaidMarkerYOffset
 local function GetClassificationSlot()
     return (p and p.classificationSlot) or defaults.classificationSlot
 end
@@ -627,9 +638,9 @@ do
         end
         return nil
     end
-    -- A slot's Core Text Coloring mode: "custom" (the slot colour),
+    -- A slot's Core Text Coloring mode: "custom" (the slot color),
     -- "class" (Hostility / Class, painted per unit) or "level" (Level Difficulty, the
-    -- unit's level difficulty colour; any text but Target of Target, which names
+    -- unit's level difficulty color; any text but Target of Target, which names
     -- another unit). An unset <slot>ColorMode is derived from keys read
     -- here and never written: levelDifficultyColor makes a standalone level "level";
     -- <slot>ClassColor, or enemyNameTextReactionColor on the first name slot, makes
@@ -651,8 +662,8 @@ do
         end
         return "custom"
     end
-    -- Level | Name / Name | Level: the level part in the difficulty colour (applies
-    -- while the slot's mode is not "level"). A custom level colour turns it off; unset
+    -- Level | Name / Name | Level: the level part in the difficulty color (applies
+    -- while the slot's mode is not "level"). A custom level color turns it off; unset
     -- follows levelDifficultyColor.
     function ns.NP_SlotLevelDiff(slotKey, db)
         db = db or p or defaults
@@ -663,8 +674,8 @@ do
         if v ~= nil then return v == true end
         return db.levelDifficultyColor == true
     end
-    -- A combo part's stored colour (part "name" or "level"), falling back to the slot
-    -- colour; r, g, b. Whether it applies is <slot>NameColorOn / <slot>LevelColorOn.
+    -- A combo part's stored color (part "name" or "level"), falling back to the slot
+    -- color; r, g, b. Whether it applies is <slot>NameColorOn / <slot>LevelColorOn.
     function ns.NP_SlotPartColor(slotKey, part, db)
         db = db or p or defaults
         local k = SK[slotKey]
@@ -673,9 +684,9 @@ do
         if c then return c.r, c.g, c.b end
         return 1, 1, 1
     end
-    -- Materializes every slot's combo format strings: a part with a custom colour is
+    -- Materializes every slot's combo format strings: a part with a custom color is
     -- wrapped in its escape inside the format (the name stays a %s argument), and diff
-    -- marks a level part drawn in the difficulty colour. Run by NP_RefreshSlotClassFlags.
+    -- marks a level part drawn in the difficulty color. Run by NP_RefreshSlotClassFlags.
     function ns.NP_RefreshSlotNameParts()
         local db = p or defaults
         for i = 1, #textSlotKeys do
@@ -693,8 +704,8 @@ do
             f.diff = ns.NP_SlotColorMode(s, db) ~= "level" and ns.NP_SlotLevelDiff(s, db)
         end
     end
-    -- r, g, b for a readable level: the skull's colour below 0, else the difficulty
-    -- colour (nil when attackability or the player's level is secret). "player" is the
+    -- r, g, b for a readable level: the skull's color below 0, else the difficulty
+    -- color (nil when attackability or the player's level is secret). "player" is the
     -- options preview's stand-in mob, ranked as attackable like a hostile mob.
     -- friendly: rank friendly units by difficulty whatever levelDifficultyColorFriendly says.
     local function LevelRGB(unit, lvl, friendly)
@@ -702,7 +713,7 @@ do
         return EllesmereUI.GetLevelColor(unit, lvl,
             friendly or unit == "player" or (p and p.levelDifficultyColorFriendly))
     end
-    -- The unit's level difficulty colour, r, g, b; nil while its level cannot be read.
+    -- The unit's level difficulty color, r, g, b; nil while its level cannot be read.
     function ns.NP_UnitLevelColor(unit)
         local lvl = UnitEffectiveLevel(unit)
         if type(lvl) ~= "number" or (issecretvalue and issecretvalue(lvl)) then return nil end
@@ -710,7 +721,7 @@ do
     end
     -- Display string for the unit's EFFECTIVE level (so scaling/Chromie time read as the game
     -- ranks them). "??" for skull-ranked (-1) or unreadable (secret) levels, matching default UI.
-    -- color "diff" wraps it in the difficulty colour (an unreadable level stays a plain
+    -- color "diff" wraps it in the difficulty color (an unreadable level stays a plain
     -- "??"); "diffAll" does too and ranks friendly units as well (the friendly player
     -- plates' Color Level by Difficulty); any other value returns it plain.
     function ns.GetUnitLevelText(unit, color)
@@ -726,8 +737,8 @@ do
     end
     -- Write a name-family element's text into a FontString (shared by runtime update and
     -- options preview). name may be SECRET: only ever passed as a %s display arg, never inspected.
-    -- slotKey (nil = FindNameSlot's) picks the combo's materialized part colours; the rest
-    -- of the text keeps the font string's colour.
+    -- slotKey (nil = FindNameSlot's) picks the combo's materialized part colors; the rest
+    -- of the text keeps the font string's color.
     function ns.SetNameElementText(fs, element, name, unit, slotKey)
         if element == "levelName" or element == "nameLevel" then
             local f = PARTS[slotKey or ns.FindNameSlot()] or PLAIN
@@ -1266,6 +1277,30 @@ function ns.GetHoverGlowAlpha()
     if a == nil then return defaults.targetGlowAlpha end
     return a
 end
+-- The Target and Hover Effects' Border Color Gradient (targetBorderGradientEnabled /
+-- hoverBorderGradientEnabled, with their Dir and Color; off by default): the border
+-- runs from the effect's Border Color to the Gradient color. These answer the
+-- direction and end color, nil while it is off or where the border cannot draw
+-- one: under Wrap Border Around Castbar (the wrap's lower piece, seam and joins
+-- copy one flat color) and for a Custom Border style the border engine has no
+-- gradient for. The options preview reads them too.
+function ns.NP_FxBorderGradient(dir, c)
+    if ns.GetWrapBorderCastbar() then return nil end
+    if ns.IsCustomBorderEnabled() and not EllesmereUI.GetBorderGradientPainter(
+            (p and p.customBorderTexture) or defaults.customBorderTexture) then
+        return nil
+    end
+    return dir == "VERTICAL" and "VERTICAL" or "HORIZONTAL",
+        c and c.r or 0.20, c and c.g or 0.20, c and c.b or 0.80
+end
+function ns.GetTargetBorderGradient()
+    if not (p and p.targetBorderGradientEnabled) then return nil end
+    return ns.NP_FxBorderGradient(p.targetBorderGradientDir, p.targetBorderGradientColor)
+end
+function ns.GetHoverBorderGradient()
+    if not (p and p.hoverBorderGradientEnabled) then return nil end
+    return ns.NP_FxBorderGradient(p.hoverBorderGradientDir, p.hoverBorderGradientColor)
+end
 local function GetShowTargetGlow()
     return ns.GetTargetGlowEllesmereUI() or ns.GetTargetGlowBorderColor() or ns.GetTargetGlowHighlight()
 end
@@ -1324,6 +1359,31 @@ end
 function ns.GetClassPowerBorderSize()
     return (p and p.classPowerBorderSize) or defaults.classPowerBorderSize
 end
+function ns.GetClassPowerEnergyBar()
+    local v = p and p.classPowerEnergyBar
+    if v == nil then return defaults.classPowerEnergyBar end
+    return v
+end
+function ns.GetClassPowerEnergyHeight()
+    return (p and p.classPowerEnergyHeight) or defaults.classPowerEnergyHeight
+end
+function ns.GetClassPowerEnergyWidth()
+    return (p and p.classPowerEnergyWidth) or defaults.classPowerEnergyWidth
+end
+function ns.GetClassPowerEnergyAnchor()
+    return (p and p.classPowerEnergyAnchor) or defaults.classPowerEnergyAnchor
+end
+function ns.GetClassPowerEnergyXOffset()
+    return (p and p.classPowerEnergyXOffset) or defaults.classPowerEnergyXOffset
+end
+function ns.GetClassPowerEnergyYOffset()
+    return (p and p.classPowerEnergyYOffset) or defaults.classPowerEnergyYOffset
+end
+function ns.GetClassPowerEnergyHideFull()
+    local v = p and p.classPowerEnergyHideFull
+    if v == nil then return defaults.classPowerEnergyHideFull end
+    return v
+end
 local function IsBorderEnabled()
     -- The stock styles carry their own art instead of an EUI border: the
     -- stock background art (Blizzard Style), the vanilla border sheets
@@ -1359,6 +1419,83 @@ function ns.GetIconBorderEnabled(kind)
     end
     return not v
 end
+function ns.NP_AuraCornerRadius()
+    if not (p and p.cornerRadiusAuras) then return end
+    local radius = p.cornerRadius or 0
+    if radius <= 0 or ns.NP_Blizz() or ns.GetWrapBorderCastbar() then return end
+    if ns.IsCustomBorderEnabled() then
+        local tex = p.customBorderTexture or defaults.customBorderTexture
+        if not EllesmereUI.RoundedStyleOK(tex) then return end
+    end
+    return radius
+end
+
+-- Each aura kind's own icon border and Corner Radius (the Core Positions slot
+-- cog's Auras section; kind "debuffs", "buffs", "cc" or "ccs"). Keys per kind:
+-- <prefix>BorderTexture, <prefix>BorderSize, <prefix>BorderSizePx,
+-- <prefix>BorderColor ({ r, g, b, a }) and <prefix>CornerRadius, in no defaults
+-- table. While Border Style is unset (Default) the icons keep the plate's chain:
+-- the plate's custom border under Custom Border on Aura Icons, else the plain
+-- 1px black edge; while Corner Radius is unset they follow the plate's radius
+-- under Apply Radius to Auras (ns.NP_AuraCornerRadius). Hide Border and the
+-- stock styles still draw no border.
+do
+    local OWN = { debuffs = "debuffIcon", buffs = "buffIcon", cc = "ccIcon", ccs = "ccIcon" }
+    ns.NP_AURA_BORDER_PREFIX = OWN
+    local function Val(k)
+        local v = p and p[k]
+        if v == nil then v = defaults[k] end
+        return v
+    end
+    -- The border a kind's icons draw: false = none, nil = the plain 1px black
+    -- edge, else texture, size step, exact px (nil = the step), r, g, b, a,
+    -- offsetX, offsetY, shiftX, shiftY (nil = the style's own for the nameplate
+    -- registry).
+    function ns.NP_AuraIconBorder(kind)
+        if not ns.GetIconBorderEnabled(kind) then return false end
+        local pre = OWN[kind]
+        local tex = pre and p and p[pre .. "BorderTexture"]
+        if tex ~= nil then
+            local sz = p[pre .. "BorderSize"] or 1
+            local c = p[pre .. "BorderColor"]
+            return tex, sz, EllesmereUI.BorderPx(p[pre .. "BorderSizePx"], sz, tex),
+                c and c.r or 0, c and c.g or 0, c and c.b or 0, c and c.a or 1
+        end
+        if Val("auraIconCustomBorder") == true and ns.IsCustomBorderEnabled() then
+            tex = Val("customBorderTexture") or "solid"
+            local sz = Val("customBorderSize") or 1
+            local c = Val("customBorderColor")
+            return tex, sz, EllesmereUI.BorderPx(Val("customBorderSizePx"), sz, tex),
+                c.r, c.g, c.b, Val("customBorderAlpha") or 1,
+                Val("customBorderOffset"), Val("customBorderOffsetY"),
+                Val("customBorderShiftX"), Val("customBorderShiftY")
+        end
+        return nil
+    end
+    -- The kind's Corner Radius: its own once set (0 = square), else the
+    -- plate's (ns.NP_AuraCornerRadius). nil = square. The aura kit and
+    -- EllesmereUI.RoundAuraCorners leave a style that does not round square.
+    function ns.NP_AuraIconRadius(kind)
+        local pre = OWN[kind]
+        local own = pre and p and p[pre .. "CornerRadius"]
+        if own == nil then return ns.NP_AuraCornerRadius() end
+        if own <= 0 or ns.NP_Blizz() then return nil end
+        return own
+    end
+    -- The kind's own border keys as one fingerprint part, "-" while none is set
+    -- (the aura styles' fingerprint; colors as exact strings).
+    function ns.NP_AuraIconBorderFP(kind)
+        local pre = OWN[kind]
+        if not (pre and p) then return "-" end
+        local tex, sz, px, c, r = p[pre .. "BorderTexture"], p[pre .. "BorderSize"],
+            p[pre .. "BorderSizePx"], p[pre .. "BorderColor"], p[pre .. "CornerRadius"]
+        if tex == nil and sz == nil and px == nil and c == nil and r == nil then return "-" end
+        return table.concat({ tostring(tex), tostring(sz), tostring(px),
+            c and tostring(c.r) or "-", c and tostring(c.g) or "-", c and tostring(c.b) or "-",
+            c and tostring(c.a) or "-", tostring(r) }, "/")
+    end
+end
+
 function ns.ApplyFrameIconBorder(frame, enabled, adjustIconInset)
     local PP = EllesmereUI and EllesmereUI.PP
     if not (frame and PP and PP.GetBorders and PP.GetBorders(frame)) then return end
@@ -1387,7 +1524,7 @@ function ns.NP_CanShowCastIconSeparator(db)
 end
 
 -- Shared by live plates and the preview; the cast bar owns this lazy divider. It
--- does not follow the target or threat tint, so the border-colour passes that land
+-- does not follow the target or threat tint, so the border-color passes that land
 -- here (every threat repaint) change nothing: only a moved style input restyles it.
 function ns.NP_ApplyCastIconSeparator(cast, icon, db, customOn, strata)
     local seam = cast._iconSeam
@@ -1414,7 +1551,7 @@ function ns.NP_ApplyCastIconSeparator(cast, icon, db, customOn, strata)
     local c = db.customBorderColor or defaults.customBorderColor
     local a = db.customBorderAlpha or defaults.customBorderAlpha
     -- Restyle inputs: shown state, strata, level (a strata change resets it), texture,
-    -- size step, exact px, side, the scale its width snaps to, and its colour.
+    -- size step, exact px, side, the scale its width snaps to, and its color.
     if seam:IsShown() and seam:GetFrameStrata() == st and seam:GetFrameLevel() == lvl
         and seam._key == key and seam._size == size and seam._px == px and seam._right == right
         and seam._es == seam:GetEffectiveScale()
@@ -1458,7 +1595,7 @@ end
 -- hide with the icon, and turns off through ApplyBorderStyle(frame, 0) so the UI scale
 -- re-apply cannot bring it back. MEDIUM strata lifts it out of the plate's flattened
 -- layer above the icon art (the lift's strata while the cast bar is lifted). Style
--- inputs restyle only when one moved; a colour change (Use Target Border Color on the
+-- inputs restyle only when one moved; a color change (Use Target Border Color on the
 -- target) is a plain tint. Off, this is the 1px edge call plus the opt-in gates.
 function ns.ApplyCastIconBorder(plate)
     local icon = plate and plate.castIconFrame
@@ -1484,6 +1621,8 @@ function ns.ApplyCastIconBorder(plate)
         bf:SetAllPoints(icon)
         bf:EnableMouse(false)
         plate._castIconBorder = bf
+        -- Built as the plate spawns: snap at the nameplate's settled scale.
+        EllesmereUI.SetBorderSnapHost(bf, plate)
     end
     local tex = p.customBorderTexture or defaults.customBorderTexture
     local sz = p.customBorderSize or defaults.customBorderSize
@@ -1501,7 +1640,7 @@ function ns.ApplyCastIconBorder(plate)
     local offX, offY = p.customBorderOffset, p.customBorderOffsetY
     local shX, shY = p.customBorderShiftX, p.customBorderShiftY
     -- Restyle inputs: shown state, strata, level (a strata change resets it), texture,
-    -- size step, exact px, both offsets and both shifts. Anything else is colour.
+    -- size step, exact px, both offsets and both shifts. Anything else is color.
     if not bf:IsShown() or bf:GetFrameStrata() ~= strata or bf:GetFrameLevel() ~= lvl
         or bf._sTex ~= tex or bf._sSz ~= sz or bf._sPx ~= px
         or bf._sOX ~= offX or bf._sOY ~= offY or bf._sSX ~= shX or bf._sSY ~= shY then
@@ -1522,13 +1661,39 @@ local function GetBorderColor()
     return c.r, c.g, c.b
 end
 ns.GetBorderColor = GetBorderColor
+-- The base border color of a plate (custom: the Custom border's, else the
+-- Basic border's). Border Color's Class Colored (borderClassColored, off; one
+-- key for both borders) paints a player's class color: read at each base
+-- paint (plate:ApplyBorderColor, ns.ApplyCustomBorderStyle), so a pooled plate
+-- takes its next unit's. NPCs, the stock styles and a class the game keeps
+-- secret keep the set color: a secret never reaches the border writers.
+-- Border Color's Class Colored applies (a stock look draws its own border):
+-- the ONE answer, read by the live plates and the options' samples.
+function ns.NP_BorderClassColored()
+    return p and p.borderClassColored == true and not ns.NP_Blizz() or false
+end
+function ns.NP_BaseBorderColor(plate, custom)
+    local unit = ns.NP_BorderClassColored() and plate and plate.unit
+    if unit and UnitIsPlayer(unit) then
+        local _, tok = UnitClass(unit)
+        if not issecretvalue(tok) and tok then
+            local c = EllesmereUI.GetClassColor(tok)
+            if c then return c.r, c.g, c.b end
+        end
+    end
+    if custom then
+        local c = (p and p.customBorderColor) or defaults.customBorderColor
+        return c.r, c.g, c.b
+    end
+    return GetBorderColor()
+end
 -- Health border size: the classic plate's fixed 1px edge, else the profile's
 -- Border Size. Friendly plates mirror it.
 function ns.NP_BorderSize()
     if ns.NP_Classic() then return 1 end
     return (p and p.borderSize) or defaults.borderSize
 end
--- Cast bar border colour: black under Classic WoW UI, else the profile's.
+-- Cast bar border color: black under Classic WoW UI, else the profile's.
 function ns.NP_CastBorderColor()
     if ns.NP_Classic() then return 0, 0, 0 end
     local c = (p and p.castBorderColor) or defaults.castBorderColor
@@ -1540,6 +1705,29 @@ function ns.GetWrapBorderCastbar()
     local v = p and p.wrapBorderCastbar
     if v == nil then return defaults.wrapBorderCastbar end
     return v
+end
+-- Whether Wrap Around Castbar can draw: the setting is on and there is a border to wrap
+-- (Basic or Custom). Neither stock style has one, and neither has Border None.
+function ns.NP_WrapCanDraw()
+    return (ns.GetWrapBorderCastbar() and (IsBorderEnabled() or ns.IsCustomBorderEnabled())) and true or false
+end
+-- Cast Bar X Offset; 0 while the border can wrap the cast bar (the wrap spans the health
+-- bar's width). A saved wrap that cannot draw holds nothing back.
+function ns.GetCastBarOffsetX()
+    if ns.NP_WrapCanDraw() then return 0 end
+    return (p and p.castBarOffsetX) or defaults.castBarOffsetX
+end
+-- Places the cast bars and cast icons again, for a setting that only moves the cast bar:
+-- each live plate at its cast bar's own height (a focus plate keeps its Focus Cast Height),
+-- pooled plates at their next spawn (the appearance pass).
+function ns.NP_RelayoutCastBars()
+    ns._npAppearanceGen = (ns._npAppearanceGen or 0) + 1
+    local barW = ns.GetHealthBarWidth()
+    for _, plate in pairs(ns.plates) do
+        local castH = plate.cast:GetHeight()
+        ns.LayoutCastBar(plate, barW, castH)
+        ns.LayoutCastIcon(plate, castH)
+    end
 end
 local function GetAuraSlots()
     local ds = (p and p.debuffSlot) or defaults.debuffSlot
@@ -1571,6 +1759,9 @@ function ns.ApplySlotStrata(plate)
     end
     if plate.classFrame then
         plate.classFrame:SetFrameStrata(StrataFor(GetClassificationSlot()))
+    end
+    if plate.questFrame then
+        plate.questFrame:SetFrameStrata(StrataFor(GetClassificationSlot()))
     end
     if plate.factionFrame then
         plate.factionFrame:SetFrameStrata(StrataFor(ns.NP_GetFactionSlot()))
@@ -1821,6 +2012,8 @@ local function PlaceArrow(plate, arrow, side, extent, aw, ah)
     elseif row and ry < a1 and a0 < ry + rh then
         local icon = ns.NP_FullIconPush(plate, side, a0, a1)
         if icon > 0 and ns.NP_FullIconPush(plate, side, ry, ry + rh) == 0 then x = x + icon end
+        -- The row starts the side aura gap off the bar: an empty one leaves the arrow where a bare side puts it.
+        x = x - GetSideAuraXOffset()
         local cy = barH / 2 - ry
         local corner = (side == "left") and "BOTTOMLEFT" or "BOTTOMRIGHT"
         if side == "left" then x = -x end
@@ -1841,7 +2034,7 @@ local function PlaceArrow(plate, arrow, side, extent, aw, ah)
 end
 
 -- Position target arrows outside the side elements they meet: the cast icon, the side-slot
--- icons (raid marker, classification, faction, Quest Objective Text) and a side aura row. An
+-- icons (raid marker, Elite/Rare and Quest indicators, faction, Quest Objective Text) and a side aura row. An
 -- element its slot's Y offset moved clear of the arrows (above or below them) is passed over.
 local function PositionArrowsOutsideAuras(plate)
     if not plate.leftArrow then return end
@@ -1859,21 +2052,28 @@ local function PositionArrowsOutsideAuras(plate)
         local r = ArrowSideReach(plate, rmPos, ry, GetRaidMarkerSize(), rx, ah)
         if rmPos == "left" then leftExtent = math.max(leftExtent, r) else rightExtent = math.max(rightExtent, r) end
     end
-    -- The Rare/Quest icon at the size its update set (elite/rare mark or quest icon).
+    -- The elite/rare mark and the quest icon, each at the size its update set.
     local clSlot = GetClassificationSlot()
-    local cf = plate.classFrame
-    if (clSlot == "left" or clSlot == "right") and cf and cf:IsShown() then
+    if clSlot == "left" or clSlot == "right" then
         local cx, cy = GetAuraSlotOffsets("classification")
-        local r = ArrowSideReach(plate, clSlot, cy, cf._npSz or GetRareEliteIconSize(), cx, ah)
+        local cf, qi = plate.classFrame, plate.questFrame
+        local r = 0
+        if cf and cf:IsShown() then
+            r = ArrowSideReach(plate, clSlot, cy, cf._npSz or GetRareEliteIconSize(), cx, ah)
+        end
+        if qi and qi:IsShown() then
+            r = math.max(r, ArrowSideReach(plate, clSlot, cy, qi._npSz or GetRareEliteIconSize(), cx, ah))
+        end
         if clSlot == "left" then leftExtent = math.max(leftExtent, r) else rightExtent = math.max(rightExtent, r) end
     end
     -- The faction badge (its own, or Rare/Quest + Faction, stacked higher behind a showing
-    -- Rare/Quest icon as UpdateFaction places it).
+    -- indicator as UpdateFaction places it).
     local fcSlot = ns.NP_GetFactionSlot()
     if (fcSlot == "left" or fcSlot == "right") and plate.factionFrame and plate.factionFrame:IsShown() then
         local fx, fy = GetSlotOffsets(fcSlot)
-        if p and p.classificationIncludeFaction and cf:IsShown() then
-            fy = fy + math.floor((cf._npSz or GetRareEliteIconSize()) * 0.6 + 0.5)
+        local ride = p and p.classificationIncludeFaction and ns.NP_RideFrame(plate)
+        if ride then
+            fy = fy + math.floor((ride._npSz or GetRareEliteIconSize()) * 0.6 + 0.5)
         end
         local r = ArrowSideReach(plate, fcSlot, fy, ns.NP_GetFactionIconSize(), fx, ah)
         if fcSlot == "left" then leftExtent = math.max(leftExtent, r) else rightExtent = math.max(rightExtent, r) end

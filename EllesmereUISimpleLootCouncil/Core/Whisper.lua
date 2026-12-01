@@ -6,6 +6,7 @@ if EUI_CLIENT_BLOCKED then return end if ... == "SimpleLootCouncil" and SimpleLo
 SimpleLootCouncil = SimpleLootCouncil or {}
 local addon = SimpleLootCouncil
 local T = addon.Locale.Text
+local Ambiguate = addon.Ambiguate
 
 local Whisper = {}
 addon.Whisper = Whisper
@@ -252,6 +253,10 @@ local lastSent = 0
 
 
 local OUTBOX_MAX = 40
+
+
+
+local CHAT_MAX = 255
 local WAITING_MAX = 5
 local waiting = {}
 
@@ -279,7 +284,7 @@ local function Pump()
     end
 
     if entry.guide then entry.guide.started = true end
-    C_ChatInfo.SendChatMessage(entry.text, "WHISPER", nil, addon.Player:WhisperTarget(entry.to))
+    C_ChatInfo.SendChatMessage(addon.Locale.TruncateBytes(entry.text, CHAT_MAX), "WHISPER", nil, addon.Player:WhisperTarget(entry.to))
     lastSent = GetTime()
     Admit()
 end
@@ -735,12 +740,24 @@ local function Handle(text, sender)
         addon.Player:GetFullName("player"), gear)
 
     if CanReply(who) then
-        local target = (item and item.link)
-            or addon.Locale.Format(T["item %d"], session)
+        local target = item and item.link
+        local bare = target and addon.Locale.Format(T["Recorded: %s on %s"], ResponseLabel(parsed), target)
+
+        if not bare or #bare > CHAT_MAX then
+            target = addon.Locale.Format(T["item %d"], session)
+            bare = addon.Locale.Format(T["Recorded: %s on %s"], ResponseLabel(parsed), target)
+        end
+        if note then
+
+            local full = addon.Locale.Format(T["Recorded: %s on %s - %s"], ResponseLabel(parsed),
+                target, note:sub(1, 0))
+            note = addon.Locale.TruncateBytes(note, CHAT_MAX - #full)
+            if note == "" then note = nil end
+        end
         Say(who, note
             and addon.Locale.Format(T["Recorded: %s on %s - %s"], ResponseLabel(parsed),
                 target, note)
-            or addon.Locale.Format(T["Recorded: %s on %s"], ResponseLabel(parsed), target))
+            or bare)
     end
 end
 
@@ -754,7 +771,7 @@ function Whisper:Describe(text)
     end
 
     if not addon.Session:IsRunning() then
-        return { T["no run is active, and no item was named - silent."] }
+        return { T["no session is active, and no item was named - silent."] }
     end
 
     if parsed.kind == "help" then
@@ -786,7 +803,7 @@ function Whisper:Describe(text)
 
     local item = addon.Session:GetItem(session)
     return {
-        addon.Locale.Format(T["would record %s on session %d (%s)"],
+        addon.Locale.Format(T["would record %s on item %d (%s)"],
             ResponseLabel(parsed), session, tostring(item and item.link or "?")),
         addon.Locale.Format(T["note: %s"], tostring(parsed.note or "-")),
         addon.Locale.Format(T["gear links read: %d"], #parsed.gear),

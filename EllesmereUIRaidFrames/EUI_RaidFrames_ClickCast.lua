@@ -257,9 +257,10 @@ local bindProxy          = nil   -- SecureActionButtonTemplate (unnamed frame fa
 local globalBtn        = nil   -- SecureActionButtonTemplate (hovercast bindings)
 local registeredFrames = {}
 local ownedFrames      = {}
--- Captures each frame's native type1/*type1 (left-click target) on first register, so
--- DoUnregisterFrame restores it exactly (raid -> target, EUI frames -> none; forcing
--- the raid default onto EUI frames would be wrong). Weak-keyed so dead frames drop out.
+-- Captures each frame's native left-click target attributes (type1, the *type1 wildcard
+-- and its macrotext) on first register, so DoUnregisterFrame restores them exactly: our
+-- own unit buttons get back what EllesmereUI.SetLeftClickTarget gave them, another
+-- addon's frame whatever it had. Weak-keyed so dead frames drop out.
 local originalTargetAttrs = setmetatable({}, { __mode = "k" })
 local regQueue         = {}
 local unregQueue       = {}
@@ -1540,7 +1541,7 @@ end
 -- Sets a secure "type" attribute, gated OOC via a combat driver when oocOnly:
 -- menu/target have no macro conditional (unlike spell/macro), so the attribute
 -- itself must switch -- real action OOC, inert "none" in combat. "none" (never
--- nil) matters: unit buttons default *type2="click" (menu proxy; see
+-- nil) matters: unit buttons default *type2="macro" (menu proxy; see
 -- AttachSecureUnitMenu), and the secure resolver falls back to that wildcard
 -- whenever type<N> is nil, so "none" (not nil) suppresses it. OOC-only call
 -- site (InCombatLockdown guards in DoRegisterFrame/CC_ApplyBindings);
@@ -1572,10 +1573,9 @@ local function SetClickAttr(frame, parsed, actionType, spellOrMacro, macrotext, 
     -- left-click (button 1), which still targets via Blizzard's native
     -- Interaction click-binding -- leave that one direct, route every other
     -- target binding through the ungated "click" proxy.
-    if actionType == "target" and (suffix ~= "1" or prefix ~= "") and EllesmereUI.GetSecureTargetProxy then
-        local proxy = EllesmereUI.GetSecureTargetProxy(frame)
+    if actionType == "target" and (suffix ~= "1" or prefix ~= "") then
         SetGatedType(frame, typeAttr, "macro", oocOnly)
-        frame:SetAttribute(prefix .. "macrotext" .. suffix, "/click " .. proxy:GetName())
+        frame:SetAttribute(prefix .. "macrotext" .. suffix, EllesmereUI.GetSecureTargetMacro(frame))
         return
     end
     -- Raw action type. Only menu/target honor oocOnly via the combat driver;
@@ -1612,10 +1612,9 @@ local function SetKeyAttr(frame, idx, actionType, spellOrMacro, macrotext, oocOn
     end
     -- A "target" keybind is never plain left-click, so it always hits the 12.0.7
     -- gate -- route it through the ungated "click" proxy (see SetClickAttr).
-    if actionType == "target" and EllesmereUI.GetSecureTargetProxy then
-        local proxy = EllesmereUI.GetSecureTargetProxy(frame)
+    if actionType == "target" then
         SetGatedType(frame, typeAttr, "macro", oocOnly)
-        frame:SetAttribute("macrotext-" .. suffix, "/click " .. proxy:GetName())
+        frame:SetAttribute("macrotext-" .. suffix, EllesmereUI.GetSecureTargetMacro(frame))
         return
     end
     -- Only menu/target honor oocOnly via the combat driver (see SetClickAttr).
@@ -1729,13 +1728,14 @@ local function ConfigureCommandClicks(frame, bindings)
         end
     end
     local attrs
-    -- Match override precedence: hover bindings win over frame bindings.
+    -- Frame bindings go last, so a frame binding wins a Command-click it shares
+    -- with a hover one on the frame, as it wins a shared key or plain click.
     for pass = 1, 2 do
         for i, b in ipairs(bindings) do
             if b.key and b.key:find("META-", 1, true) then
                 local parsed = ParseKeyString(b.key)
-                if IsCommandClick(parsed) and (pass == 1 and IsFrameBinding(b)
-                    or pass == 2 and IsHoverBinding(b)) then
+                if IsCommandClick(parsed) and (pass == 1 and IsHoverBinding(b)
+                    or pass == 2 and IsFrameBinding(b)) then
                     local aType, spellName, macrotext = ResolveBinding(b)
                     if aType then
                         SetKeyAttr(frame, i, aType, spellName, macrotext, b.oocOnly)
@@ -1831,28 +1831,48 @@ local function GetClickDirection()
     return (cc and cc.enabled and cc.downClick) and "AnyDown" or "AnyUp"
 end
 
--- Neutralizes unbound-click defaults so a click with no binding does nothing.
--- A unit button is created with type1/*type1="target" + menu wildcard
--- *type2="click"; clearing the wildcards alone isn't enough (type1 survives,
--- and nil type1 falls through to Blizzard's native left-click-targets), so an
--- unbound button gets inert type1/type2="none" instead (non-nil, unrecognized
--- -> does nothing, suppresses the fallback). Bound buttons keep their own
--- type<N> from SetClickAttr. Own secure frame, OOC only -> no taint risk.
--- plan is the bindings' ResolvePlan (keys already parsed).
+-- The unbound-click defaults under click casting. A unit button is created with
+-- left = target (type1, plus the *type1 wildcard through the target proxy for a
+-- held modifier) and the menu on right (the *type2 wildcard through the menu
+-- proxy). A plain left or right click with no binding does nothing: clearing the
+-- wildcards alone isn't enough (type1 survives, and nil type1 falls through to
+-- Blizzard's native left-click-targets), so an unbound button gets inert
+-- type1/type2="none" instead (non-nil, unrecognized -> does nothing, suppresses
+-- the fallback). While plain left is bound to Target, or plain right to Menu (and
+-- not Out of Combat Only), its wildcard stays, so a modified click with no
+-- binding of its own does the same; otherwise the wildcard goes and such a click
+-- does nothing. Bound buttons keep their own type<N> from SetClickAttr. Own secure
+-- frame, OOC only -> no taint risk. plan is the bindings' ResolvePlan (keys
+-- already parsed).
 local function NeutralizeDefaultClicks(frame, plan)
-    local b1, b2 = false, false
+    local b1, b2, leftTarget, rightMenu = false, false, false, false
     for i = 1, #plan do
         local r = plan[i]
         if r.frame then
             local parsed = r.parsed
             if parsed.isMouseButton and parsed.modifiers == "" then
-                if parsed.buttonNum == 1 then b1 = true
-                elseif parsed.buttonNum == 2 then b2 = true end
+                if parsed.buttonNum == 1 then
+                    b1 = true
+                    leftTarget = r.aType == "target" and not r.b.oocOnly
+                elseif parsed.buttonNum == 2 then
+                    b2 = true
+                    rightMenu = r.aType == "togglemenu" and not r.b.oocOnly
+                end
             end
         end
     end
-    frame:SetAttribute("*type1", nil)
-    frame:SetAttribute("*type2", nil)
+    -- Left-click bound to Target keeps targeting with a modifier held (a held Shift for a
+    -- keybind); a modifier+left binding of its own still wins over the wildcard.
+    if leftTarget then
+        EllesmereUI.SetLeftClickTarget(frame)
+    else
+        frame:SetAttribute("*type1", nil)
+        frame:SetAttribute("*macrotext1", nil)
+    end
+    -- Same for right-click bound to Menu: the secure menu proxy opens with a modifier held.
+    local menuMacro = rightMenu and EllesmereUI.GetSecureMenuMacro(frame)
+    frame:SetAttribute("*type2", menuMacro and "macro" or nil)
+    frame:SetAttribute("*macrotext2", menuMacro or nil)
     frame:SetAttribute("*clickbutton2", nil)
     if not b1 then frame:SetAttribute("type1", "none") end
     if not b2 then frame:SetAttribute("type2", "none") end
@@ -1958,11 +1978,12 @@ local function DoRegisterFrame(frame)
     -- login/reload. Every step below is idempotent/self-guarded.
     registeredFrames[frame] = true
     -- Captures native left-click target attrs ONCE so DoUnregisterFrame restores
-    -- them exactly (raid -> target, EUI frames -> none) across cycles.
+    -- them exactly across cycles.
     if originalTargetAttrs[frame] == nil then
         originalTargetAttrs[frame] = {
-            type1     = frame:GetAttribute("type1"),
-            starType1 = frame:GetAttribute("*type1"),
+            type1      = frame:GetAttribute("type1"),
+            starType1  = frame:GetAttribute("*type1"),
+            starMacro1 = frame:GetAttribute("*macrotext1"),
         }
     end
     frame:RegisterForClicks(GetClickDirection())
@@ -1971,22 +1992,25 @@ local function DoRegisterFrame(frame)
         wrappedFrames[frame] = true
         header:WrapScript(frame, "OnEnter", [[
             -- Record the hovered EUI frame (the state-driver clear guard reads it),
-            -- run the per-frame keyboard setup, then SET the hover override binding
-            -- right now if it isn't already active -- so a keypress on arrival can
-            -- never lose the race against the binding being set.
+            -- SET the hover override binding right now if it isn't already active,
+            -- so a keypress on arrival can never lose the race against the binding
+            -- being set. The per-frame keyboard setup goes last so a frame binding
+            -- wins a key it shares with a hover one on the frame, as clicks do.
             eui_hoverframe = self
-            control:RunFor(self, control:GetAttribute("eui_setup_onenter"))
             if not eui_hoveractive then
                 control:RunAttribute("eui_hover_set")
                 eui_hoveractive = true
             end
+            control:RunFor(self, control:GetAttribute("eui_setup_onenter"))
         ]])
         header:WrapScript(frame, "OnLeave", [[
             -- Forget the hovered frame (so the guard stops protecting it) and run
             -- the per-frame keyboard teardown. The hover binding itself is left to
-            -- the guarded state driver so moving onto a non-EUI frame keeps it.
+            -- the guarded state driver so moving onto a non-EUI frame keeps it;
+            -- a hover key the teardown just cleared (shared key) is set again.
             if eui_hoverframe == self then eui_hoverframe = nil end
             control:RunFor(self, control:GetAttribute("eui_setup_onleave"))
+            if eui_hoveractive then control:RunAttribute("eui_hover_shared") end
         ]])
     end
 
@@ -2028,16 +2052,16 @@ local function DoUnregisterFrame(frame)
     ClearKeyAttrs(frame, lastBindingCount)
 
     -- Restores the frame's NATIVE left-click target attrs captured at register
-    -- time (raid -> type1/*type1="target", EUI frames -> none, never forced to
-    -- target). Menu's *type2/*clickbutton2 are restored by AttachSecureUnitMenu.
+    -- time (type1, the *type1 wildcard and its macrotext; never forced to target).
+    -- Menu's *type2/*macrotext2 are restored by AttachSecureUnitMenu.
     local o = originalTargetAttrs[frame]
     if o then
         frame:SetAttribute("type1", o.type1)
         frame:SetAttribute("*type1", o.starType1)
+        frame:SetAttribute("*macrotext1", o.starMacro1)
     else
         -- Never captured (shouldn't happen): fall back to the raid default.
-        frame:SetAttribute("type1", "target")
-        frame:SetAttribute("*type1", "target")
+        EllesmereUI.SetLeftClickTarget(frame)
     end
     if EllesmereUI.AttachSecureUnitMenu then
         EllesmereUI.AttachSecureUnitMenu(frame)
@@ -2080,11 +2104,11 @@ local TIP_ENTER_BODY = [[
     local p = self:GetParent()
     if p then self:SetAttribute("unit", p:GetAttribute("unit")) end
     eui_hoverframe = self
-    control:RunFor(self, control:GetAttribute("eui_setup_onenter"))
     if not eui_hoveractive then
         control:RunAttribute("eui_hover_set")
         eui_hoveractive = true
     end
+    control:RunFor(self, control:GetAttribute("eui_setup_onenter"))
     local k = control:GetAttribute("eui_tipmod_key")
     if k and not eui_tippeeked
        and ((k == "shift" and IsShiftKeyDown())
@@ -2097,6 +2121,7 @@ local TIP_ENTER_BODY = [[
 local TIP_LEAVE_BODY = [[
     if eui_hoverframe == self then eui_hoverframe = nil end
     control:RunFor(self, control:GetAttribute("eui_setup_onleave"))
+    if eui_hoveractive then control:RunAttribute("eui_hover_shared") end
 ]]
 
 local function WrapTipEater(frame)
@@ -2428,7 +2453,16 @@ function ns.CC_ApplyBindings()
 
     local hoverSetLines = {}
     local hoverClearLines = {}
+    local hoverSharedLines = {}
     local gbName = globalBtn:GetName()
+
+    -- Keys the per-frame keyboard setup/teardown also writes on this header.
+    local frameKeys = {}
+    for _, b in ipairs(bindings) do
+        if IsFrameBinding(b) and b.key and not UsesDirectClickAttributes(ParseKeyString(b.key)) then
+            frameKeys[b.key] = true
+        end
+    end
 
     local hi = 0
     for i = 1, #plan do
@@ -2456,6 +2490,9 @@ function ns.CC_ApplyBindings()
                 hoverSetLines[#hoverSetLines + 1] = string.format(
                     [[self:SetBindingClick(true, %q, %q, %q)]],
                     r.b.key, gbName, suffix)
+                if frameKeys[r.b.key] then
+                    hoverSharedLines[#hoverSharedLines + 1] = hoverSetLines[#hoverSetLines]
+                end
                 hoverClearLines[#hoverClearLines + 1] = string.format(
                     [[self:ClearBinding(%q)]], r.b.key)
             end
@@ -2467,6 +2504,7 @@ function ns.CC_ApplyBindings()
     -- always run with self=header (owner of the override bindings).
     header:SetAttribute("eui_hover_set", table.concat(hoverSetLines, "\n"))
     header:SetAttribute("eui_hover_clear", table.concat(hoverClearLines, "\n"))
+    header:SetAttribute("eui_hover_shared", table.concat(hoverSharedLines, "\n"))
 
     -- Teardown (next rebuild): self:ClearBindings() wipes every override this
     -- header owns in one shot (safe -- they re-establish on next hover). A
@@ -2482,6 +2520,10 @@ function ns.CC_ApplyBindings()
                 if not eui_hoveractive then
                     self:RunAttribute("eui_hover_set")
                     eui_hoveractive = true
+                    -- A rebuild under the cursor wiped the hovered frame's keys too.
+                    if eui_hoverframe and eui_hoverframe:IsUnderMouse() then
+                        self:RunFor(eui_hoverframe, self:GetAttribute("eui_setup_onenter"))
+                    end
                 end
             elseif not (eui_hoverframe and eui_hoverframe:IsUnderMouse()) then
                 self:RunAttribute("eui_hover_clear")
@@ -2494,6 +2536,10 @@ function ns.CC_ApplyBindings()
         -- with tonumber(newValue) or newValue, so a "1; 0" driver would arrive as
         -- NUMBER 1 and never match quoted "1" -- leaving nameplates (whose only
         -- path is this driver) permanently unbound.
+        -- The driver only writes a CHANGED state and the teardown above cleared
+        -- the bindings without touching it: reset it so a rebuild while a unit is
+        -- moused over still delivers "on".
+        header:SetAttribute("state-eui_cc", nil)
         RegisterStateDriver(header, "eui_cc", "[@mouseover,exists] on; off")
     end
 
@@ -2845,6 +2891,7 @@ function ns.CC_Init()
     header:SetAttribute("eui_setup_onleave", "")
     header:SetAttribute("eui_hover_set", "")
     header:SetAttribute("eui_hover_clear", "")
+    header:SetAttribute("eui_hover_shared", "")
 
     -- Shell-pool adoption (ns.TakeShell, main file) so this frame's event tree
     -- bills to click-cast, not the parent addon's lifecycle dispatch.
@@ -3159,11 +3206,15 @@ function ns.CC_BuildPage(pageName, parent, yOffset)
         end
         RefreshLabel()
 
+        local OnWheel  -- set below; on the button only while listening
+
         -- Stops capturing: disables keyboard + wheel so the page scrolls
-        -- normally again.
+        -- normally again. A wheel script takes the wheel by itself (Blizzard's
+        -- own key binding capture turns it on and off this way), so it goes too.
         local function StopListening()
             listening = false
             kbBtn:EnableKeyboard(false)
+            kbBtn:SetScript("OnMouseWheel", nil)
             kbBtn:EnableMouseWheel(false)
             RefreshLabel()
         end
@@ -3183,6 +3234,7 @@ function ns.CC_BuildPage(pageName, parent, yOffset)
                     listening = true
                     kbLbl:SetText(EllesmereUI.L("Press a key, click, or scroll..."))
                     kbBtn:EnableKeyboard(true)
+                    kbBtn:SetScript("OnMouseWheel", OnWheel)
                     kbBtn:EnableMouseWheel(true)
                 elseif button == "RightButton" then
                     if SetKey(onKeyClear) then RefreshLabel() end
@@ -3214,14 +3266,15 @@ function ns.CC_BuildPage(pageName, parent, yOffset)
         end)
 
         -- Scroll-wheel binding only via this capture button (never Quickbind);
-        -- wheel is enabled only while listening. MOUSEWHEELUP/DOWN bind through
-        -- the keybind path (SetBindingClick), same as keyboard keys.
-        kbBtn:SetScript("OnMouseWheel", function(self, delta)
+        -- wheel is taken only while listening (OnClick sets this handler,
+        -- StopListening clears it). MOUSEWHEELUP/DOWN bind through the keybind
+        -- path (SetBindingClick), same as keyboard keys.
+        OnWheel = function(self, delta)
             if not listening then return end
             local mods = ns.CC_GetModifierPrefix()
             local wheel = delta > 0 and "MOUSEWHEELUP" or "MOUSEWHEELDOWN"
             if SetKey(onKeySet, mods .. wheel) then StopListening() end
-        end)
+        end
 
         kbBtn:SetScript("OnEnter", function(self)
             kbBg:SetColorTexture(EllesmereUI.DD_BG_R, EllesmereUI.DD_BG_G, EllesmereUI.DD_BG_B, EllesmereUI.DD_BG_HA)
@@ -3631,6 +3684,7 @@ function ns.CC_BuildPage(pageName, parent, yOffset)
             -- (its build refreshes once, before ccPickers holds this popup).
             local tabsG, _, tabsRefreshG = EllesmereUI.BuildSegmentedControl({
                 parent = popup, square = true, height = 26, width = popupWG - INSETG * 2,
+                undo = false,
                 keys = { "macro", "item", "action" },
                 labels = { macro = "Macros", item = "Items", action = "Actions" },
                 getChecked = function(key) local u = ccPickers.global; return u ~= nil and u.mode == key end,
@@ -3934,6 +3988,7 @@ function ns.CC_BuildPage(pageName, parent, yOffset)
             -- The shared segment switch; each open sets the mode and the handler.
             local tabsQB, _, tabsRefreshQB = EllesmereUI.BuildSegmentedControl({
                 parent = popup, square = true, height = 26, width = popupWQB - QB_INSET * 2,
+                undo = false,
                 keys = { "spell", "macro", "item" },
                 labels = { spell = "Spells", macro = "Macros", item = "Items" },
                 getChecked = function(key) local u = ccPickers.qb; return u ~= nil and u.mode == key end,
@@ -4184,6 +4239,7 @@ function ns.CC_BuildPage(pageName, parent, yOffset)
             -- The shared segment switch; each open sets the mode and the handler.
             local tabs, _, tabsRefresh = EllesmereUI.BuildSegmentedControl({
                 parent = popup, square = true, height = 26, width = popupW - INSET2 * 2,
+                undo = false,
                 keys = { "spell", "macro", "item", "action" },
                 labels = { spell = "Spells", macro = "Macros", item = "Items", action = "Actions" },
                 getChecked = function(key) local u = ccPickers.spec; return u ~= nil and u.mode == key end,
@@ -4772,7 +4828,7 @@ function ns.CC_BuildPage(pageName, parent, yOffset)
                     if n == #CC_CTX_ORDER then selectedBinding.groupCtx = nil end
                     ns.CC_ApplyBindings()
                 end,
-                nil, #CC_CTX_ORDER)
+                nil, #CC_CTX_ORDER, nil, nil, nil, { undoDeep = function() return selectedBinding end, undoAfter = function() if ns.CC_ApplyBindings then ns.CC_ApplyBindings() end end })
             PP.Point(cbDD, "RIGHT", row, "RIGHT", -SIDE_PAD, 0)
             centerY = centerY - ROW_H
         end

@@ -523,7 +523,9 @@ function ns.RenderRestockPreview(container, width)
         if IsReminderEnabled(reminder, restock) then
             local icon = icons[reminder.key]
             if not icon then
-                icon = I.BuildVisualIcon(nil, container, true)
+                icon = I.BuildVisualIcon(nil, container)
+                icon:SetFrameStrata(container:GetFrameStrata())
+                icon:SetFrameLevel(container:GetFrameLevel() + 1)
                 icons[reminder.key] = icon
                 icon:SetMouseClickEnabled(false)
                 EABR.SetIconHighlight(icon, false)

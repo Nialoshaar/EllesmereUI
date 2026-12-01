@@ -1,10 +1,10 @@
-## Interface: 120000, 120001, 120005, 120007, 120100, 120105, 16001
+## Interface: 120000, 120001, 120005, 120007, 120100, 120105, 120107, 16001
 ## Title: |cff0cd29fEllesmereUI|r AuraBuff Reminders
 ## Category: |cff0cd29fEllesmere|rUI
 ## Group: EllesmereUI
 ## Notes: Simple raid buff, auras, consumables and talent reminders.
 ## Author: Ellesmere
-## Version: 9.8.4
+## Version: 10.0.2
 ## Dependencies: EllesmereUI
 ## SavedVariables: EllesmereUIAuraBuffRemindersDB
 ## IconTexture: Interface\AddOns\EllesmereUI\media\eg-logo.tga
@@ -28,5 +28,8 @@ EllesmereUIABR_BeaconMPlus.lua
 
 # Talent Reminders (standalone, no ABR dependency)
 EllesmereUIABR_TalentReminders.lua
+
+# Loadout Manager (its own switch, both clients; after Talent Reminders, whose zone list names the season's raid)
+EUI_AuraBuffReminders_Loadouts.lua
 
 # Options

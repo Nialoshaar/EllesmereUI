@@ -2,8 +2,9 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 -------------------------------------------------------------------------------
 --  EllesmereUIBags_Categories.lua
 --  Category system based on Enum.ItemClass numeric IDs (locale-safe).
---  Categories are hardcoded definitions. Users can rename, reorder, and group
---  them via sidebar context menus. Icons and type rules are not customizable.
+--  Categories are hardcoded definitions. Users can rename, reorder, group,
+--  turn off and change the icon of them via sidebar context menus. Type rules
+--  are not customizable.
 -------------------------------------------------------------------------------
 
 local CategoryManager = {}
@@ -134,6 +135,12 @@ DEFAULT_CATEGORIES[#DEFAULT_CATEGORIES + 1] = {
 -- order then id; nil until the first registration.
 local _virtual
 
+-- A category icon is a file id, a texture path or an atlas name: a string
+-- with no path separator is an atlas.
+local function IconIsAtlas(icon)
+    return type(icon) == "string" and not icon:find("\\", 1, true) and not icon:find("/", 1, true)
+end
+
 -------------------------------------------------------------------------------
 --  Init
 --  Builds the runtime category list from hardcoded defaults + saved user state
@@ -248,7 +255,7 @@ function CategoryManager:InitCategories()
             if uc then
                 local ucState = userState[uc.key]
                 local ucIcon = uc.icon or 134400
-                local ucIsAtlas = type(ucIcon) == "string"
+                local ucIsAtlas = IconIsAtlas(ucIcon)
                 cats[#cats + 1] = {
                     _defaultName  = uc.key,
                     name          = (ucState and ucState.rename) or uc.name,
@@ -272,13 +279,22 @@ function CategoryManager:InitCategories()
             elseif def.defaultGroupName then
                 groupName = def.defaultGroupName
             end
+            -- An icon the user picked (Change Icon), kept while it differs from
+            -- the built-in one (SaveState)
+            local icon, isAtlas = def.icon, def.isAtlas
+            local picked = state and state.icon
+            if type(picked) == "number" or type(picked) == "string" then
+                icon, isAtlas = picked, IconIsAtlas(picked) or nil
+            end
             cats[#cats + 1] = {
                 _defaultName      = def.name,
                 name              = (state and state.rename) or EllesmereUI.L(def.name),
                 types             = def.types,
                 itemIDs           = def.itemIDs,
-                icon              = def.icon,
-                isAtlas           = def.isAtlas,
+                icon              = icon,
+                isAtlas           = isAtlas,
+                builtinIcon       = def.icon,
+                builtinIsAtlas    = def.isAtlas,
                 equipSlots        = def.equipSlots,
                 excludeEquipSlots = def.excludeEquipSlots,
                 isCatchAll        = def.isCatchAll,
@@ -336,7 +352,7 @@ function CategoryManager:InitCategories()
             if not customInserted[uc.key] then
                 local ucState = userState[uc.key]
                 local ucIcon = uc.icon or 134400
-                local ucIsAtlas = type(ucIcon) == "string"
+                local ucIsAtlas = IconIsAtlas(ucIcon)
                 table.insert(cats, catchIdx, {
                     _defaultName  = uc.key,
                     name          = (ucState and ucState.rename) or uc.name,
@@ -435,6 +451,12 @@ function CategoryManager:SaveState()
                 entry.groupNameCustom = cat.groupNameCustom
                 hasState = true
             end
+            -- A default category's picked icon, while it is not its own (a
+            -- user-created category keeps its icon in bagUserCategories)
+            if cat.builtinIcon ~= nil and cat.icon ~= nil and cat.icon ~= cat.builtinIcon then
+                entry.icon = cat.icon
+                hasState = true
+            end
             if hasState then
                 userState[cat._defaultName] = entry
             end
@@ -499,13 +521,18 @@ local _setNames = {}
 -- WoW Forever: itemID -> setID of the sets' items, refilled each pass
 local _foreverSetItems = {}
 
+-- When the lookup was last built (frame time) and whether it took the names:
+-- the bank's label pass reuses a build its own refresh made this frame.
+local _setGearBuiltAt, _setGearBuiltNames = nil, false
+
 local function BuildSetGearLookup()
     wipe(_setGearLookup)
     wipe(_setNames)
-    local setIDs = C_EquipmentSet.GetEquipmentSetIDs()
-    if not setIDs then return end
     -- Names only feed the on-item label; skip the API calls when it's off
     local wantNames = BP().bagShowSetGearName == true
+    _setGearBuiltAt, _setGearBuiltNames = GetTime(), wantNames
+    local setIDs = C_EquipmentSet.GetEquipmentSetIDs()
+    if not setIDs then return end
     -- WoW Forever crashes the client inside GetItemLocations for some sets:
     -- there the sets' item IDs are matched against the container slots instead.
     local foreverItems = EllesmereUI.IS_FOREVER and _foreverSetItems
@@ -552,6 +579,20 @@ function CategoryManager:GetSetGearLookup()
     return _setGearLookup
 end
 
+-- Bank buttons' set name label: none while off; else the lookup, reusing one
+-- built this frame with the names (the bank's own classifying pass builds it
+-- right before, once per category run), else built once for this refresh.
+function CategoryManager:PrepareSetNames()
+    if BP().bagShowSetGearName ~= true then return false end
+    if not (_setGearBuiltNames and _setGearBuiltAt == GetTime()) then BuildSetGearLookup() end
+    return true
+end
+
+function CategoryManager:GetSetNameAt(bag, slot)
+    local sid = _setGearLookup[bag * 1000 + slot]
+    return sid and _setNames[sid] or nil
+end
+
 -- Manual overrides: itemID -> classID
 local ITEM_TYPE_OVERRIDES = {
     [180653] = IC_MISC,
@@ -559,6 +600,9 @@ local ITEM_TYPE_OVERRIDES = {
 
 -- WoW Forever's special bags (ns.SpecialBags) for the running ClassifyAll pass
 local _classifySpecial
+-- Split mode is on for the running ClassifyAll pass; the rebuild is defined below
+local _splitPass = false
+local QueueSetCategoryRebuild
 
 -- A virtual provider's answer, set by AskVirtual inside securecallfunction
 -- (stays false when the provider errors)
@@ -573,13 +617,12 @@ local _asking = false
 -- Classify a single item. Returns category index (1-based) or nil for empty slots.
 -- bag/slot are needed for C_Container.GetContainerItemQuestInfo; quality is
 -- optional (resolved from the link when nil)
-function CategoryManager:ClassifyItem(itemLink, itemID, bag, slot, quality)
+function CategoryManager:ClassifyItem(itemLink, itemID, bag, slot, quality, separateReagentBag)
     if not itemLink then return nil end
 
     local cats = self:GetCategories()
 
-    -- Reagent bag items always go to the Reagent Bag category
-    if bag == 5 then
+    if bag == 5 and (separateReagentBag or BP().bagCategorizeReagents ~= true) then
         for i, cat in ipairs(cats) do
             if cat.isReagentBag then return i end
         end
@@ -680,6 +723,7 @@ function CategoryManager:ClassifyItem(itemLink, itemID, bag, slot, quality)
             local byID = self._setCatIdxBySetID
             local idx = byID and byID[setID]
             if idx then return idx end
+            if _splitPass then QueueSetCategoryRebuild(self) end
             for i, cat in ipairs(cats) do
                 -- Anchor explicitly: children are isSetGear too, and cats order
                 -- can put them first after the anchor is drag-reordered
@@ -724,11 +768,12 @@ end
 
 -- Classify all items and return counts per category + total.
 -- Each item in the array gets a .categoryIndex field set.
+-- Physical sorting can keep the reagent bag in its own category.
 -- Reusable tables for ClassifyAll (wiped each call, avoids per-refresh allocation)
 local _claCounts = {}
 local _claDisabledIdxSet = {}
 
-function CategoryManager:ClassifyAll(items)
+function CategoryManager:ClassifyAll(items, separateReagentBag)
     BuildSetGearLookup()
     _classifySpecial = ns.SpecialBags()
     local cats = self:GetCategories()
@@ -737,7 +782,8 @@ function CategoryManager:ClassifyAll(items)
     -- Refill gated on split mode (no children exist when it's off).
     local setCatIdx = self._setCatIdxBySetID or {}
     wipe(setCatIdx)
-    if BP().bagSplitSetGearBySet then
+    _splitPass = BP().bagSplitSetGearBySet and true or false
+    if _splitPass then
         for i, cat in ipairs(cats) do
             if cat.equipSetID then setCatIdx[cat.equipSetID] = i end
         end
@@ -779,7 +825,8 @@ function CategoryManager:ClassifyAll(items)
     local stampNames = BP().bagShowSetGearName == true
     for _, data in ipairs(items) do
         if data.info and data.itemLink then
-            local idx = self:ClassifyItem(data.itemLink, data.info.itemID, data.bag, data.slot, data.info.quality)
+            local idx = self:ClassifyItem(data.itemLink, data.info.itemID,
+                data.bag, data.slot, data.info.quality, separateReagentBag)
             if stampNames then
                 local sid = _setGearLookup[data.bag * 1000 + data.slot]
                 data._setName = sid and _setNames[sid] or nil
@@ -796,6 +843,7 @@ function CategoryManager:ClassifyAll(items)
         end
     end
 
+    _splitPass = false  -- the pass is over: a ClassifyItem call outside one queues no rebuild
     return counts, total
 end
 
@@ -875,8 +923,13 @@ end
 function CategoryManager:AddToGroup(catIndex, groupName)
     local cats = self:GetCategories()
     if not cats[catIndex] or not groupName then return end
+    -- A hand-named or built-in group keeps its name; the new member takes the flag
+    local custom = self:IsGroupNameCustom(groupName)
     cats[catIndex].groupName = groupName
-    self:RegenerateGroupName(groupName)
+    cats[catIndex].groupNameCustom = custom or nil
+    if not custom then
+        self:RegenerateGroupName(groupName)
+    end
     self:SaveState()
 end
 
@@ -931,11 +984,16 @@ function CategoryManager:GroupDisplayName(groupName)
     return groupName
 end
 
--- Check if the group name was manually customized by the user.
+-- Check if the group name was manually customized by the user, or is a
+-- member's built-in group (WoW Forever's Adventure Prep comes from
+-- defaultGroupName alone on a profile the default-groups seed never reached).
 function CategoryManager:IsGroupNameCustom(groupName)
     local cats = self:GetCategories()
     for _, cat in ipairs(cats) do
-        if cat.groupName == groupName and cat.groupNameCustom then return true end
+        if cat.groupName == groupName
+            and (cat.groupNameCustom or cat.defaultGroupName == groupName) then
+            return true
+        end
     end
     return false
 end
@@ -1015,11 +1073,17 @@ function CategoryManager:AddCustomCategory(name)
 
     BP().bagUserCategories[#BP().bagUserCategories + 1] = { key = key, name = name }
 
-    -- Insert into runtime list before catch-all
+    -- Insert into runtime list before catch-all. The saved item orders are
+    -- keyed by category index: every later category's order moves up with it.
     local cats = self:GetCategories()
     local catchIdx = #cats + 1
     for i, c in ipairs(cats) do
         if c.isCatchAll then catchIdx = i; break end
+    end
+    local order = BP().bagVisualOrder
+    if order then
+        for i = #cats, catchIdx, -1 do order[i + 1] = order[i] end
+        order[catchIdx] = nil
     end
     table.insert(cats, catchIdx, {
         _defaultName  = key,
@@ -1055,14 +1119,95 @@ function CategoryManager:RemoveCustomCategory(catIndex)
         end
     end
 
-    -- Remove from runtime list
+    -- Remove from runtime list. The saved item orders are keyed by category
+    -- index: every later category's order moves down with it.
+    local count = #cats
     table.remove(cats, catIndex)
+    local order = BP().bagVisualOrder
+    if order then
+        for i = catIndex, count do order[i] = order[i + 1] end
+    end
 
-    -- Remove from disabled list
+    -- Remove from the disabled and the hidden list, and its List display
+    -- sections from the collapsed ones (its key comes back on the next new
+    -- category)
     if BP().bagDisabledCategories then
         BP().bagDisabledCategories[key] = nil
     end
+    if BP().bagHiddenInAllItems then
+        BP().bagHiddenInAllItems[key] = nil
+    end
+    local collapsed = BP().bagListCollapsed
+    if collapsed then
+        collapsed[key] = nil
+        local sub = key .. "/"
+        for k in pairs(collapsed) do
+            if type(k) == "string" and k:sub(1, #sub) == sub then collapsed[k] = nil end
+        end
+    end
 
+    self:SaveState()
+    return true
+end
+
+-------------------------------------------------------------------------------
+--  Turning off, and icons
+-------------------------------------------------------------------------------
+-- The categories the Enabled Categories list offers and Delete may turn off
+-- or remove: every one but the catch-all, Pinned Items, Recent Items, the
+-- Reagent Bag, Special Bags, the set children (the split toggle governs those)
+-- and other addons' categories (their addon owns them). Delete removes a
+-- user-created category and turns a default one off (bagDisabledCategories).
+function CategoryManager:CanDisableCategory(cat)
+    if not cat then return false end
+    return not (cat.isCatchAll or cat.isPinned or cat.isRecent or cat.isReagentBag
+        or cat.isSpecialBag or cat.isEquipSet or cat.isVirtual)
+end
+
+-- A category that is turned off (dc: bagDisabledCategories, nil = none) shows
+-- nowhere; its items go to the catch-all (ClassifyAll). The set children are
+-- off with the Item Set Gear anchor.
+function CategoryManager:IsCategoryOff(cat, dc)
+    if not dc or not cat then return false end
+    if cat.isEquipSet then return dc["Item Set Gear"] and true or false end
+    return (dc[cat._defaultName] and self:CanDisableCategory(cat)) and true or false
+end
+
+-- The first member of a group that is on (its index and category); nil when
+-- every member is off, and a group like that shows nowhere either
+function CategoryManager:FirstOnMember(groupName, dc)
+    local cats = self:GetCategories()
+    for i = 1, #cats do
+        local c = cats[i]
+        if c.groupName == groupName and not self:IsCategoryOff(c, dc) then return i, c end
+    end
+end
+
+-- The catch-all category (Miscellaneous), where a turned-off category's items go
+function CategoryManager:GetCatchAll()
+    local cats = self:GetCategories()
+    for i = 1, #cats do
+        if cats[i].isCatchAll then return cats[i], i end
+    end
+end
+
+-- A category's icon (Change Icon): a file id, a texture path or an atlas name.
+-- A default category given its built-in icon (or nil) goes back to it, and
+-- saves none; a user-created category keeps its icon in bagUserCategories.
+-- Set children and other addons' categories take none.
+function CategoryManager:SetCategoryIcon(index, icon)
+    local cat = self:GetCategories()[index]
+    if not cat or cat.isEquipSet or cat.isVirtual then return false end
+    if type(icon) == "string" and tonumber(icon) then icon = tonumber(icon) end
+    if icon ~= nil and type(icon) ~= "number" and type(icon) ~= "string" then return false end
+    local builtin = cat.builtinIcon
+    if builtin ~= nil and (icon == nil or icon == builtin or icon == EllesmereUI.ClientIcon(builtin)) then
+        cat.icon, cat.isAtlas = builtin, cat.builtinIsAtlas
+    elseif icon ~= nil then
+        cat.icon, cat.isAtlas = icon, IconIsAtlas(icon) or nil
+    else
+        return false
+    end
     self:SaveState()
     return true
 end
@@ -1145,7 +1290,7 @@ end
 -------------------------------------------------------------------------------
 CategoryManager.JUNK_KEY = "Junk"
 
--- The Junk Icon of Bag Top Bar Icons switches the whole Junk Marker
+-- The Junk entry of Top Bar Icons switches the whole Junk Marker
 function CategoryManager:IsJunkMarkerEnabled()
     return BP().bagShowJunkIcon ~= false
 end
@@ -1188,6 +1333,17 @@ end
 -- next GetCategories rebuilds split-mode categories from the current sets.
 function CategoryManager:OnEquipmentSetsChanged()
     self._categories = nil
+    self._setCatsRetried = nil
+end
+
+-- Split mode: do the set categories fold into Item Set Gear's section? The bags
+-- fold them unless separated (off by default), the bank keeps them apart unless
+-- that is turned off (on by default, today's bank).
+function CategoryManager:FoldSetChildren(bank)
+    local p = BP()
+    if not p.bagSplitSetGearBySet then return false end
+    if bank then return p.bankSetSectionsSeparate == false end
+    return p.bagSetSectionsSeparate ~= true
 end
 
 -------------------------------------------------------------------------------
@@ -1203,29 +1359,35 @@ end
 --    def.classify  function(itemLink, itemID, bag, slot, quality) -> true to
 --                  claim the item. bag and slot are nil for another character's
 --                  items; quality may be nil. The first claim by order wins.
---  Items the user filed or marked, junk (grey items while the Junk Marker is
---  on) and reagent / special bag items are not offered to providers. A change
---  repaints the bags once, on the next frame. A provider cannot register,
+--  Filed and marked items, junk (grey items while the Junk Marker is on), and
+--  items in separate reagent or special bag categories skip providers. A
+--  change repaints the bags once, on the next frame. A provider cannot register,
 --  unregister or ask for a repaint from inside its own classify call.
 -------------------------------------------------------------------------------
 -- One repaint for every change made in a frame: a request shows a hidden frame
--- whose next update hides it, then repaints the bags and an open bank.
+-- whose next update hides it, then repaints the bags and an open bank. bagsOnly:
+-- the request is a view's, which the bank never shows; the bank is repainted
+-- when any request of the frame asked for it.
 local _repaint
-local function QueueRepaint()
+local function QueueRepaint(bagsOnly)
     if not _repaint then
         _repaint = CreateFrame("Frame")
         _repaint:SetScript("OnUpdate", function(self)
             self:Hide()
+            local bank = self._bank
+            self._bank = nil
             local bags = _G.EUI_Bags
             if bags and bags.RefreshInventory then bags:RefreshInventory() end
-            if ns.RefreshOpenBank then ns.RefreshOpenBank() end
+            if bank and ns.RefreshOpenBank then ns.RefreshOpenBank() end
         end)
     end
+    if not bagsOnly then _repaint._bank = true end
     _repaint:Show()
 end
 
--- The list changed: rebuild it now (the open view re-resolves by key), repaint next.
-local function VirtualChanged(self)
+-- The list changed (a virtual category, or set categories the list missed):
+-- rebuild it now (the open view re-resolves by key), repaint next.
+local function CategoryListChanged(self)
     local bags = _G.EUI_Bags
     if bags and bags.InvalidateSetCategories then
         bags.InvalidateSetCategories()
@@ -1233,6 +1395,23 @@ local function VirtualChanged(self)
         self:OnEquipmentSetsChanged()
     end
     QueueRepaint()
+end
+
+-- A set with no category of its own: the list was built before the sets loaded
+-- (at login). Rebuild next frame, once until the set list changes again (the
+-- flag goes after the rebuild, whose OnEquipmentSetsChanged clears it).
+local _setCatsFix
+QueueSetCategoryRebuild = function(mgr)
+    if mgr._setCatsRetried then return end
+    if not _setCatsFix then
+        _setCatsFix = CreateFrame("Frame")
+        _setCatsFix:SetScript("OnUpdate", function(self)
+            self:Hide()
+            CategoryListChanged(mgr)
+            mgr._setCatsRetried = true
+        end)
+    end
+    _setCatsFix:Show()
 end
 
 local function VirtualBefore(a, b)
@@ -1258,7 +1437,7 @@ function CategoryManager:RegisterVirtualCategory(id, def)
         classify = def.classify,
     }
     table.sort(_virtual, VirtualBefore)
-    VirtualChanged(self)
+    CategoryListChanged(self)
     return true
 end
 
@@ -1269,7 +1448,7 @@ function CategoryManager:UnregisterVirtualCategory(id)
         if rec.id == id then
             table.remove(_virtual, i)
             if #_virtual == 0 then _virtual = nil end
-            VirtualChanged(self)
+            CategoryListChanged(self)
             return true
         end
     end
@@ -1286,6 +1465,170 @@ end
 -- What RefreshVirtualCategories reports through: the offline views watch this
 -- one, so a provider's kept reference to the function above still reaches them.
 function CategoryManager:OnVirtualAnswersChanged() end
+
+-------------------------------------------------------------------------------
+--  Virtual views (public API for other addons)
+--
+--  A runtime-only entry in the sidebar's top list, next to All Items, OneBag
+--  and MultiBag. While it is selected, the bags show the same items grouped
+--  the provider's way, each item in one group. Nothing is saved. With no view
+--  registered, each hook costs one nil check. A change repaints the bags once,
+--  on the next frame. A provider cannot register, unregister or ask for a
+--  repaint from inside its own classify call.
+--
+--    EUI_CategoryManager:RegisterVirtualView(id, def)   true, or false on bad arguments
+--    EUI_CategoryManager:UnregisterVirtualView(id)      true when it was registered
+--    EUI_CategoryManager:RefreshVirtualViews()          the answers changed: repaint
+--                                                       (while a view is selected)
+--
+--    def.name       the entry's name
+--    def.icon       file ID, path or atlas (default: the question mark)
+--    def.isAtlas    true when def.icon is an atlas
+--    def.order      views sort by this, then by id (default 0)
+--    def.otherName  the group for items classify() leaves out (default "Other")
+--    def.keepPinned true: EUI's Pinned Items section comes first, while Show
+--                   Pinned Items is on. As in All Items, a pinned item shows
+--                   there and in its group too, unless Hide Items in Their
+--                   Categories is on. Default: off.
+--    def.keepRecent true: EUI's Recent Items section comes next, while Show
+--                   Recent Items is on. As in All Items, a recent item shows
+--                   there and in its group too. Default: off.
+--    def.groups     { { id = "sell", name = "Sell", order = 1 }, ... } shown by
+--                   order, then id. A group with no items is not drawn.
+--    def.classify   function(itemLink, itemID, bag, slot, quality) -> a group
+--                   id, or nil / an unknown id for "Other".
+--  Junk (grey and marked items while the Junk Marker is on: what Sell Junk
+--  sells) is not offered to the provider: it shows in a Junk section of EUI's
+--  own, last. An item whose link has not loaded is not offered either, and is
+--  not drawn until it has.
+--  The view covers the bags window. The bank and another character's bags
+--  keep their own categories.
+-------------------------------------------------------------------------------
+local VIEW_FIRST = -10      -- selection numbers: -10, -11, ... (-4 to -9 stay free)
+local _views                -- sorted by order, then id; nil while none
+local _viewNumber = {}      -- id -> its selection number, kept for the session
+local _nextViewNumber = VIEW_FIRST
+local _viewAnswer
+
+local function ViewBefore(a, b)
+    if a.order ~= b.order then return a.order < b.order end
+    return a.id < b.id
+end
+
+-- The list changed: an open view that left gives way to the view the bags
+-- open on; repaint the bags (their sidebar lists the views).
+local function ViewsChanged(self)
+    if ns.GetSelection and ns.SetSelection then
+        local sel = ns.GetSelection()
+        if sel and sel <= VIEW_FIRST and not self:GetViewByIndex(sel) then ns.SetSelection(ns.OpenBagViewIndex(), nil) end
+    end
+    QueueRepaint(true)
+end
+
+function CategoryManager:RegisterVirtualView(id, def)
+    if _asking then return false end
+    if type(id) ~= "string" or id == "" then return false end
+    if type(def) ~= "table" or type(def.classify) ~= "function" then return false end
+    local groups, pos = {}, {}
+    if type(def.groups) == "table" then
+        for _, g in ipairs(def.groups) do
+            if type(g) == "table" and type(g.id) == "string" and g.id ~= "" and not pos[g.id] then
+                pos[g.id] = true
+                groups[#groups + 1] = {
+                    id    = g.id,
+                    name  = type(g.name) == "string" and g.name ~= "" and g.name or g.id,
+                    order = tonumber(g.order) or 0,
+                    -- the list view's collapse key (kept for the session): by the
+                    -- group's id, so a new group order moves no collapsed state
+                    key   = "Virtual:view:" .. id .. ":g:" .. g.id,
+                }
+            end
+        end
+    end
+    table.sort(groups, ViewBefore)
+    for i, g in ipairs(groups) do pos[g.id] = i end
+    local number = _viewNumber[id]
+    if not number then
+        number = _nextViewNumber
+        _nextViewNumber = number - 1
+        _viewNumber[id] = number
+    end
+    _views = _views or {}
+    for i, rec in ipairs(_views) do
+        if rec.id == id then table.remove(_views, i); break end
+    end
+    _views[#_views + 1] = {
+        id        = id,
+        idx       = number,
+        name      = type(def.name) == "string" and def.name ~= "" and def.name or id,
+        icon      = def.icon or 134400,
+        isAtlas   = def.isAtlas and true or nil,
+        order     = tonumber(def.order) or 0,
+        otherName = type(def.otherName) == "string" and def.otherName ~= "" and def.otherName
+                    or EllesmereUI.L("Other"),
+        otherKey  = "Virtual:view:" .. id .. ":other",
+        keepPinned = def.keepPinned == true or nil,
+        keepRecent = def.keepRecent == true or nil,
+        groups    = groups,
+        pos       = pos,
+        classify  = def.classify,
+    }
+    table.sort(_views, ViewBefore)
+    ViewsChanged(self)
+    return true
+end
+
+-- Returns true when the id was registered.
+function CategoryManager:UnregisterVirtualView(id)
+    if not _views or _asking then return false end
+    for i, rec in ipairs(_views) do
+        if rec.id == id then
+            table.remove(_views, i)
+            if #_views == 0 then _views = nil end
+            ViewsChanged(self)
+            return true
+        end
+    end
+    return false
+end
+
+-- A provider's answers changed (its data loaded, its rules changed): classify
+-- again. Only a selected view shows them, so nothing repaints while none is.
+function CategoryManager:RefreshVirtualViews()
+    if not _views or _asking then return end
+    local sel = ns.GetSelection and ns.GetSelection()
+    if sel and sel <= VIEW_FIRST then QueueRepaint(true) end
+end
+
+-- The registered views in order (nil while none): the sidebar lists them.
+function CategoryManager:GetViews()
+    return _views
+end
+
+-- The view behind a selection number (nil for All Items, OneBag, a category...).
+function CategoryManager:GetViewByIndex(idx)
+    if not _views or not idx or idx > VIEW_FIRST then return nil end
+    for _, rec in ipairs(_views) do
+        if rec.idx == idx then return rec end
+    end
+    return nil
+end
+
+local function AskView(classify, ...)
+    _viewAnswer = classify(...)
+end
+
+-- The group an item files in: its position in view.groups, or 0 for "Other".
+-- A provider that errors is reported and counts as "Other".
+function CategoryManager:ClassifyView(view, itemLink, itemID, bag, slot, quality)
+    _viewAnswer = nil
+    _asking = true
+    securecallfunction(AskView, view.classify, itemLink, itemID, bag, slot, quality)
+    _asking = false
+    local answer = _viewAnswer
+    _viewAnswer = nil
+    return type(answer) == "string" and view.pos[answer] or 0
+end
 
 -------------------------------------------------------------------------------
 --  Global accessor

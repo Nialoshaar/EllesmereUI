@@ -170,20 +170,28 @@ local function ShowIcon(iconIdx, m)
     local btn = GetOrCreateIcon(iconIdx)
     btn._dismissKey = m.dismissKey or nil
     btn._petCycleTotal = m.petCycleTotal or nil
+    btn._foreverWeapon = m.foreverWeapon
+    btn._foreverFlask = m.foreverFlask
     btn._foreverFood = m.foreverFood
+    btn._foreverStatItems = m.foreverStatItems
+    btn._foreverStatAutomaticItem = m.foreverStatAutomaticItem
+    btn._foreverStatFamily = m.foreverStatFamily
+    btn._foreverStatGroup = m.foreverStatGroup
+    btn._cooldownItemID = m.cooldownItemID
     btn._foreverGroup = m.foreverGroup
     btn._campfireAddonPicker = m.campfireAddonPicker
     btn._requestKey = m.requestKey or nil
     btn._requestName = m.requestName or nil
     -- Right-click is passed through to whatever's behind (e.g. camera drag)
-    -- except on multi-pet cycle buttons and the spell, food, and camp add-on pickers.
+    -- except on multi-pet cycle buttons and the spell and item pickers.
     -- Left-click is passed through too on a groupmate's raid buff the player
     -- cannot cast, unless Click to Request Buff gives it one (the
     -- middle-click dismiss stays). Click-routing changes are combat-protected,
     -- same as the attribute writes below, so this only ever runs OOC.
     local receiver = EABR.IsReceiverRaidBuff(m) and not m.requestKey
     if not InCombat() then
-        local pass = (receiver and 1 or 0) + ((m.petCycleTotal or btn._foreverGroup or btn._foreverFood or m.campfireAddonPicker) and 0 or 2)
+        local picker = m.foreverGroup or m.foreverFood or m.foreverWeapon or m.foreverFlask or m.foreverStatItems or m.campfireAddonPicker
+        local pass = (receiver and 1 or 0) + ((m.petCycleTotal or picker) and 0 or 2)
         if btn._passButtons ~= pass then
             btn._passButtons = pass
             if pass == 3 then
@@ -199,6 +207,9 @@ local function ShowIcon(iconIdx, m)
     end
     EABR.SetIconHighlight(btn, not receiver)
     ApplySetup(btn, m)
+    if btn._cooldownItemID or btn._itemCooldown then
+        EABR.UpdateIconItemCooldown(btn, btn._cooldownItemID)
+    end
     local p = db.profile.display
     local baseScale = p.scale or 1.0
     local sz = floor(ICON_SIZE * baseScale + 0.5)

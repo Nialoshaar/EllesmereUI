@@ -391,28 +391,27 @@ local function ApplyNPDebuffExtra(button, d, style)
     end
 end
 
--- Custom Border on Aura Icons (auraIconCustomBorder, Border = Custom): true while the
--- aura icons wear the plate's custom border. The toggle is read first, so off it costs
--- one field read.
-local function NPIconCustomBorderOn()
-    return PVal("auraIconCustomBorder") == true and ns.IsCustomBorderEnabled()
-end
-
--- The plate's custom border as an AuraKit border table. Solid sets no texture key, so
--- it rides the plain PP lane at its size or exact px; a textured style rides the
--- eight-slice lane with the nameplate registry offsets (addonKey), its step (sizeKey)
--- and exact px. Show Behind is not carried: behind the opaque icon it would vanish.
-local function NPCustomIconBorder()
-    local tex = PVal("customBorderTexture")
-    local sz = PVal("customBorderSize") or 1
-    local col = PVal("customBorderColor")
-    local t = { col.r, col.g, col.b, PVal("customBorderAlpha") or 1, size = sz,
-        edgePx = EllesmereUI.BorderPx(PVal("customBorderSizePx"), sz, tex) }
-    if tex and tex ~= "" and tex ~= "solid" then
-        t.texture, t.sizeKey, t.addonKey = tex, sz, "nameplates"
-        t.offsetX, t.offsetY = PVal("customBorderOffset"), PVal("customBorderOffsetY")
-        t.shiftX, t.shiftY = PVal("customBorderShiftX"), PVal("customBorderShiftY")
+-- A kind's aura icon border as an AuraKit border table (ns.NP_AuraIconBorder: the
+-- kind's own Border Style, the plate's custom border under Custom Border on Aura
+-- Icons, else the plain 1px black edge; false = none), with the kind's Corner Radius.
+-- Solid sets no texture key, so it rides the plain PP lane at its size or exact px; a
+-- textured style rides the eight-slice lane with the nameplate registry offsets
+-- (addonKey), its step (sizeKey) and exact px. Show Behind is not carried: behind the
+-- opaque icon it would vanish.
+local function NPIconBorder(kind)
+    local tex, sz, px, r, g, b, a, ox, oy, sx, sy = ns.NP_AuraIconBorder(kind)
+    if tex == false then return false end
+    local t
+    if tex == nil then
+        t = { 0, 0, 0, 1, size = 1 }
+    else
+        t = { r, g, b, a, size = sz, edgePx = px }
+        if tex ~= "" and tex ~= "solid" then
+            t.texture, t.sizeKey, t.addonKey = tex, sz, "nameplates"
+            t.offsetX, t.offsetY, t.shiftX, t.shiftY = ox, oy, sx, sy
+        end
     end
+    t.cornerRadius = ns.NP_AuraIconRadius(kind)
     return t
 end
 
@@ -438,10 +437,9 @@ local function BuildNPStyle(kind, variant)
         width = size,
         height = height,
         texCoord = CropCoords(cropped, blizz and 0 or nil),
-        -- Off: the plain 1px black edge (plain lane); a per-kind Hide
-        -- Border still wins over the custom border.
-        border = (not ns.GetIconBorderEnabled or ns.GetIconBorderEnabled(kind))
-            and (NPIconCustomBorderOn() and NPCustomIconBorder() or { 0, 0, 0, 1, size = 1 }) or false,
+        -- The kind's own border, the custom border or the plain 1px black
+        -- edge (plain lane); a per-kind Hide Border wins over all of them.
+        border = NPIconBorder(kind),
         blizzRoundArt = (blizz and not classic) or nil,
         -- The WoW Forever variant keeps that client's own ring (AuraKit
         -- paints the retail one through EllesmereUI.StockAtlas otherwise).
@@ -1128,7 +1126,9 @@ function NPB.GlowSpec(idx)
                 ApplyNPBuffExtra(btn, dd, style)
             end
         end,
-        layout = { elementWidth = 24, elementHeight = 24, elementSpacing = 4, lineSpacing = 4 },
+        -- Laid out by its place in the row (Magic, enrages, plain), not by
+        -- when it was declared: the enrage half can join after the plain group.
+        layout = { elementWidth = 24, elementHeight = 24, elementSpacing = 4, lineSpacing = 4, layoutIndex = idx },
     }
 end
 
@@ -1175,7 +1175,7 @@ local function AddBundleBuffs(b)
         maxFrameCount = plainToks and 4 or 0,
         sortMethod = SORT_IMPORTANT,
         style = "np:buffsplain",
-        layout = { elementWidth = 24, elementHeight = 24, elementSpacing = 4, lineSpacing = 4 },
+        layout = { elementWidth = 24, elementHeight = 24, elementSpacing = 4, lineSpacing = 4, layoutIndex = 3 },
     }
     b.containers.buffs = BundleContainer(b, "buffs", specs)
     if #specs > 2 then b.containers.buffs._npbSplit = true end
@@ -1369,10 +1369,22 @@ local function AnchorNPContainer(container, kind, plate, slotVal)
             elementWidth = size, elementHeight = height,
             elementSpacing = spacing, lineSpacing = spacing,
         }
+        -- A layout replaces the group's whole layout, its layoutIndex too: the
+        -- buff row's groups keep their row order (Magic, enrages, plain; see
+        -- NPB.GlowSpec) through every pass.
+        local buffs = kind == "buffs"
+        if buffs then gLayout.layoutIndex = 1 end
         container:SetAuraGroupLayout("np", gLayout)
         -- The buff row's non-Magic glow group shares the row's element sizing.
         if container._npbSplit then
+            gLayout.layoutIndex = 2
             container:SetAuraGroupLayout("np2", gLayout)
+        end
+        -- So does its plain remainder group (always declared on the buff row).
+        if buffs then
+            gLayout.layoutIndex = 3
+            container:SetAuraGroupLayout("npnb", gLayout)
+            gLayout.layoutIndex = nil
         end
         -- NPF record groups share the row's element sizing.
         if container._npfGroups then
@@ -1429,8 +1441,9 @@ local function PositionLockout(plate, f, slotVal)
 end
 
 ------------------------------------------------------------------------------
--- Core Positions chains: the elements sharing one slot (the raid marker, the Rare/Quest
--- indicator, the Quest Objective Text, the faction badge, the three aura rows), laid out one
+-- Core Positions chains: the elements sharing one slot (the raid marker, the Elite/Rare
+-- Indicator, the Quest Indicator, the Quest Objective Text, the faction badge, the three
+-- aura rows), laid out one
 -- after another in the slot's order (<pos>SlotOrder: the option keys joined by commas; unset
 -- = the default order), <pos>SlotElementSpacing apart (unset = the first aura row's Spacing
 -- in that order, else the global aura spacing). A slot holding fewer than two of them costs
@@ -1453,9 +1466,9 @@ end
 ------------------------------------------------------------------------------
 local Chain = {
     DEFAULT = "debuffs,buffs,ccs,raidmarker,rare,quest,questtext,faction",
-    -- Option key -> member (rare and quest are one frame).
+    -- Option key -> member (rare: the elite/rare mark, with a riding faction badge).
     MEMBER = { debuffs = "debuffs", buffs = "buffs", ccs = "cc", raidmarker = "raid",
-        rare = "class", quest = "class", questtext = "qtext", faction = "faction" },
+        rare = "class", quest = "quest", questtext = "qtext", faction = "faction" },
     orderMemo = {},   -- [pos] = { src = the saved string, list = { member, ... } }
     keys = {},        -- [pos] = the slot's setting keys (no string building per pass)
     m = {},           -- the slot's members in order (ChainMembers)
@@ -1507,16 +1520,18 @@ local function ChainOrder(pos)
 end
 
 -- The members the slot holds, in its order, into Chain.m; returns their count. A member
--- counts while its own position key names the slot: the badge riding the Rare/Quest
--- indicator is part of that member, Crowd Control inside the debuff row is the debuff row's.
--- The Rare/Quest member counts only while one of its halves is on or the badge rides it.
+-- counts while its own position key names the slot: the badge riding an indicator is
+-- part of the Elite/Rare member, Crowd Control inside the debuff row is the debuff row's.
+-- The Elite/Rare Indicator and the Quest Indicator share one slot key and are two members:
+-- the first counts while its box is checked or the badge rides it, the second while its
+-- box is.
 local function ChainMembers(pos)
     local m = Chain.m
     local n = 0
     local ds, bs, cs = ns.GetAuraSlots()
     local raid, class = ns.GetRaidMarkerPos(), ns.GetClassificationSlot()
-    if PVal("classificationHideRare") and not ns.NP_QuestIconOn()
-        and PVal("classificationIncludeFaction") ~= true then class = "none" end
+    local quest = ns.NP_QuestIconOn() and class or "none"
+    if PVal("classificationHideRare") and PVal("classificationIncludeFaction") ~= true then class = "none" end
     local fac = (PVal("classificationIncludeFaction") ~= true) and ns.NP_GetFactionSlot() or "none"
     local qtext = ns.NP_GetQuestTextSlot()
     local order = ChainOrder(pos)
@@ -1528,6 +1543,7 @@ local function ChainMembers(pos)
         elseif id == "cc" then at = cs
         elseif id == "raid" then at = raid
         elseif id == "class" then at = class
+        elseif id == "quest" then at = quest
         elseif id == "qtext" then at = qtext
         else at = fac end
         if at == pos then
@@ -1602,10 +1618,14 @@ local function ChainShown(plate, pos, n)
             lead = plate.raidFrame
         elseif id == "class" then
             lead = plate.classFrame
-            -- Rare/Quest + Faction with no mark: the badge stands in for the pair.
-            if not (lead and lead:IsShown()) and PVal("classificationIncludeFaction") == true then
+            -- Rare/Quest + Faction with no indicator: the badge stands in for them (behind
+            -- the quest icon alone it rides that member instead).
+            if not (lead and lead:IsShown()) and PVal("classificationIncludeFaction") == true
+                and not ns.NP_RideFrame(plate) then
                 lead = plate.factionFrame
             end
+        elseif id == "quest" then
+            lead = plate.questFrame
         elseif id == "qtext" then
             lead = plate.questTextFrame
         elseif id == "faction" then
@@ -1751,42 +1771,38 @@ function ns.NP_CoreChain(plate, pos)
     if pos == "left" or pos == "right" then ns.PositionArrowsOutsideAuras(plate) end
 end
 
--- The cast-lockout icon is hand-built outside AuraKit, so Custom Border on Aura Icons
+-- The cast-lockout icon is hand-built outside AuraKit, so a crowd control border other
+-- than the plain edge (the kind's own Border Style, or Custom Border on Aura Icons)
 -- reaches it through its own child frame (the icon inset drops to 0 while that draws);
--- off, the plain 1px edge. Runs on every lockout show, so the restyle is
--- skipped while its inputs (shown state, level, texture, size step, exact px, colour,
+-- otherwise the plain 1px edge. Runs on every lockout show, so the restyle is
+-- skipped while its inputs (shown state, level, texture, size step, exact px, color,
 -- alpha, offsets, shifts) are unchanged; the child turns off through
 -- ApplyBorderStyle(frame, 0) so the UI scale re-apply cannot bring it back.
 local function NPLockoutBorder(f)
-    local on = ns.GetIconBorderEnabled("ccs")
+    local tex, sz, px, cr, cg, cbl, a, ox, oy, sx, sy = ns.NP_AuraIconBorder("ccs")
+    local on = tex ~= false
+    local radius = on and ns.NP_AuraIconRadius("ccs")
     local cb = f._npCB
-    if on and NPIconCustomBorderOn() then
+    if tex then
         if not cb then
             cb = CreateFrame("Frame", nil, f)
             cb:SetAllPoints(f)
             cb:EnableMouse(false)
             f._npCB = cb
         end
-        local tex = PVal("customBorderTexture")
-        local sz = PVal("customBorderSize") or 1
-        local px = EllesmereUI.BorderPx(PVal("customBorderSizePx"), sz, tex)
-        local col = PVal("customBorderColor")
-        local a = PVal("customBorderAlpha") or 1
-        local ox, oy = PVal("customBorderOffset"), PVal("customBorderOffsetY")
-        local sx, sy = PVal("customBorderShiftX"), PVal("customBorderShiftY")
         -- Above the swipe, as AuraKit seats its aura borders.
         local lvl = f.cd:GetFrameLevel() + 1
         if not cb:IsShown() or cb:GetFrameLevel() ~= lvl
             or cb._sTex ~= tex or cb._sSz ~= sz or cb._sPx ~= px
-            or cb._sR ~= col.r or cb._sG ~= col.g or cb._sB ~= col.b or cb._sA ~= a
+            or cb._sR ~= cr or cb._sG ~= cg or cb._sB ~= cbl or cb._sA ~= a
             or cb._sOX ~= ox or cb._sOY ~= oy or cb._sSX ~= sx or cb._sSY ~= sy then
             cb:SetFrameLevel(lvl)
-            EllesmereUI.ApplyBorderStyle(cb, sz, col.r, col.g, col.b, a, tex, ox, oy, sx, sy,
+            EllesmereUI.ApplyBorderStyle(cb, sz, cr, cg, cbl, a, tex, ox, oy, sx, sy,
                 "nameplates", sz, nil, px)
             local PP = EllesmereUI.PP
             if PP.GetBorders(cb) then PP.CreateBorder(cb, nil, nil, nil, nil, nil, nil, nil, true) end
             cb._sTex, cb._sSz, cb._sPx = tex, sz, px
-            cb._sR, cb._sG, cb._sB, cb._sA = col.r, col.g, col.b, a
+            cb._sR, cb._sG, cb._sB, cb._sA = cr, cg, cbl, a
             cb._sOX, cb._sOY, cb._sSX, cb._sSY = ox, oy, sx, sy
         end
         if not f._npCBInset0 then
@@ -1795,6 +1811,12 @@ local function NPLockoutBorder(f)
             f.icon:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
             f.icon:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
         end
+        if (radius and radius > 0) or (f.auraRound and f.auraRound.on) then
+            local size = NPSize("cc")
+            -- The style rides along: RoundAuraCorners rounds Solid, Glow and Shadow.
+            EllesmereUI.RoundAuraCorners(f, f, f.icon, f.cd, cb,
+                (px or sz) > 0 and radius, size, NPHeight("cc", size), tex)
+        end
         ns.ApplyFrameIconBorder(f, false)
         return
     end
@@ -1802,7 +1824,11 @@ local function NPLockoutBorder(f)
         EllesmereUI.ApplyBorderStyle(cb, 0)
         cb:Hide()
     end
-    if f._npCBInset0 then
+    if radius and not f._npCBInset0 then
+        f.icon:ClearAllPoints()
+        f.icon:SetAllPoints(f)
+        f._npCBInset0 = true
+    elseif not radius and f._npCBInset0 then
         -- Back to the creation inset (0 under the stock styles, else 1).
         f._npCBInset0 = nil
         local px = ns.NP_Blizz() and 0 or 1
@@ -1811,6 +1837,11 @@ local function NPLockoutBorder(f)
         f.icon:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -px, px)
     end
     ns.ApplyFrameIconBorder(f, on)
+    if radius or (f.auraRound and f.auraRound.on) then
+        local size = NPSize("cc")
+        -- NPHeight's second return (the crop factor) must not reach the style argument.
+        EllesmereUI.RoundAuraCorners(f, f, f.icon, f.cd, f, radius, size, (NPHeight("cc", size)))
+    end
 end
 
 function ns.NPC_UpdateLockout(plate)
@@ -2122,13 +2153,13 @@ local function StyleFPFor(kind, idx)
     end
     local durFP = FP(dur.size, dur.x, dur.y, dur.pos, dur.color.r, dur.color.g, dur.color.b)
     local stkFP = FP(stk.size, stk.x, stk.y, stk.pos, stk.color.r, stk.color.g, stk.color.b)
-    -- Custom Border on Aura Icons: every input of NPCustomIconBorder, folded in only
+    -- Custom Border on Aura Icons: every custom border input of NPIconBorder, folded in only
     -- while it is on (a constant "-" otherwise, so a border edit never restyles default
     -- users' icons): the toggle and Border = Custom (the gate), texture, size step, the
-    -- exact-size value, colour, alpha, both offsets and both shifts. Colour and alpha go
+    -- exact-size value, color, alpha, both offsets and both shifts. Color and alpha go
     -- in as exact strings, not FP's two-decimal numbers.
     local cbFP = "-"
-    if NPIconCustomBorderOn() then
+    if PVal("auraIconCustomBorder") == true and ns.IsCustomBorderEnabled() then
         local col = PVal("customBorderColor")
         cbFP = FP(PVal("customBorderTexture"), PVal("customBorderSize"),
             tostring(PVal("customBorderSizePx")),
@@ -2141,7 +2172,9 @@ local function StyleFPFor(kind, idx)
         -- NOT `fn(kind) or true`: the getter legitimately returns false, and
         -- `false or true` would pin this fingerprint input to a constant so
         -- the toggle never restyles (the ternary-falsy trap).
-        (not ns.GetIconBorderEnabled) or ns.GetIconBorderEnabled(kind), cbFP,
+        (not ns.GetIconBorderEnabled) or ns.GetIconBorderEnabled(kind), cbFP, ns.NP_AuraIconRadius(kind),
+        -- The kind's own Border Style / Size / Color / Corner Radius ("-" while unset).
+        ns.NP_AuraIconBorderFP(kind),
         PVal("showAuraTooltips") == true)
 end
 
@@ -2177,7 +2210,7 @@ local function GeoFP()
         PVal("toprightSlotElementSpacing"), PVal("topleftSlotElementSpacing"), PVal("bottomSlotElementSpacing"),
         PVal("raidMarkerPos"), PVal("classificationSlot"), PVal("factionSlot"),
         PVal("classificationIncludeFaction"),
-        -- The Rare/Quest member's halves decide whether it is a member at all.
+        -- Each indicator's box decides whether it is a member at all.
         PVal("classificationHideRare") and true or false, ns.NP_QuestIconOn(),
         -- The Quest Objective Text's slot: its own key and, while that is unset, the legacy
         -- view (Replace Quest Icon with Objective, the Quest Indicator box and slot).
@@ -2258,8 +2291,8 @@ local function QueueBundleEnsure(b)
 end
 
 -- Class mode on an aura glow (Dispel or Pandemic) that takes a color: the style
--- prints hold the palette colour, kept here for the colours-changed hook below
--- NPC_ReloadAll. Any other state clears it, so later colour edits never reload.
+-- prints hold the palette color, kept here for the colors-changed hook below
+-- NPC_ReloadAll. Any other state clears it, so later color edits never reload.
 function NPB.SnapClassColor()
     local PB = EllesmereUI.Glows.PANDEMIC_BORDER
     local class = (PurgeGlowActive() and PVal("dispelGlowColorMode") == "class"
@@ -2388,7 +2421,7 @@ end
 
 -- Colors page edits (swatches, darken, resets, profile switches) all end in
 -- ApplyColorsToOUF. Once a Class-mode aura glow was printed, a changed class
--- colour re-runs the reload; the glow prints carry the colour, so only the
+-- color re-runs the reload; the glow prints carry the color, so only the
 -- glow styles restyle. Calls in one frame (a profile switch can make two)
 -- collapse into one check on the next frame: the flush frame stays hidden
 -- until a call and hides itself before working.

@@ -457,7 +457,7 @@ local function UpdateButton(button)
         -- unit, so the current-health area the Health Bar Color tints and the dispel
         -- wash cover (ns.RF_AnchorCurHealth) is the unit's own, last-known while
         -- offline. A corpse paints a full missing bar, the empty current-health area
-        -- of a normal bar at 0%; _ApplyHealthBg hides that fill over the Dead colour.
+        -- of a normal bar at 0%; _ApplyHealthBg hides that fill over the Dead color.
         local pct
         if health._euiInv then
             pct = deadOrGhost and 100 or GetSafeHealthPercent(unit, true)
@@ -480,7 +480,7 @@ local function UpdateButton(button)
                 if fillTex then fillTex:SetAlpha(select(4, EllesmereUI.GetDarkModeFill())) end
             else
                 if fillTex then fillTex:SetAlpha(1) end
-                health:SetStatusBarColor(r, g, b, (s.healthBarOpacity or 100) / 100)
+                ns.RF_PaintHealthFill(health, s, s.healthColorMode or "class", r, g, b, (s.healthBarOpacity or 100) / 100, d, unit)
             end
         end
     end
@@ -574,7 +574,7 @@ ns._PaintPower = function(button, d, s, unit)
             local wasShown = power:IsShown()
             power:Show()
             if d.UpdatePowerBorder then d.UpdatePowerBorder() end
-            -- Power Texts: shown ahead of the edge below, which colours them.
+            -- Power Texts: shown ahead of the edge below, which colors them.
             ns.RF_TextPowerShow(d, s)
             local smoothPower = wasShown and s.smoothPowerBars and Enum
                 and Enum.StatusBarInterpolation
@@ -711,6 +711,12 @@ ns._PaintButtonTail = function(button, d, s, unit)
 
     -- Threat highlight (aggro): the inner border (size 0 = off) or the Color Custom Borders recolor
     ns.RF_PaintThreat(d, s, unit)
+    -- The border Gradient's End "class" mode follows the occupant as Class Colored
+    -- does (borderGradientEndMode reads false while unset).
+    if (s.borderClassColored or (s.borderGradientEndMode and s.borderGradientEnabled))
+        and d.ApplyBorderColor and not (d.kit or d.stockEdge or d._compactBorder) then
+        d.ApplyBorderColor()
+    end
 end
 
 -- UNIT_LEVEL: only the name and level texts repaint (and the Top Name Bar while it
@@ -963,19 +969,30 @@ function ERF:UpdateAllFrames()
     -- types. _UpdateButtonHealth is lightweight, combat-safe and self-guarding.
     if ns._UpdateButtonHealth then
         if ns._partyUnitToButton then
+            local pp = ns._scaledPartyProxy
+            -- The border and fill Gradients' End "class" mode take a palette push
+            -- as the Start's class color does (their End modes read false while
+            -- unset): the border repaints with Class Colored's, and the fill's
+            -- color memo is dropped (a custom fill's start color never moves).
+            local partyClassBorder = pp.borderClassColored or (pp.borderGradientEndMode and pp.borderGradientEnabled)
+            local partyEndFill = pp.healthGradientEndMode and pp.healthGradientEnabled
             for u, btn in pairs(ns._partyUnitToButton) do
+                if partyEndFill then GetFFD(btn)._hcR = nil end
                 ns._UpdateButtonHealth(btn)
-                -- Power Text's accent/power colour moves with these pushes too (raid and extra
+                -- Power Text's accent/power color moves with these pushes too (raid and extra
                 -- buttons take it from the full paint above): one field read while it is off.
                 local pd = GetFFD(btn)
                 if pd._pwtOn then ns.RF_TextPowerColor(pd, u, ns._scaledPartyProxy, GetPowerColor(u)) end
+                if partyClassBorder and pd.ApplyBorderColor and not (pd.kit or pd.stockEdge or pd._compactBorder) then
+                    pd.ApplyBorderColor()
+                end
             end
         end
         if ns._xfUnitToButton then
             for _, btn in pairs(ns._xfUnitToButton) do ns._UpdateButtonHealth(btn) end
         end
     end
-    -- Boss and pet frames paint through their own painter (names and their colours included).
+    -- Boss and pet frames paint through their own painter (names and their colors included).
     local FB = ns._FB
     for _, btn in ipairs(FB.buttons) do
         if btn:IsVisible() then FB.Update(btn) end
@@ -1247,7 +1264,7 @@ ns._UpdateButtonHealth = function(button, unit)
                         if fillTex then fillTex:SetAlpha(select(4, EllesmereUI.GetDarkModeFill())) end
                     else
                         if fillTex then fillTex:SetAlpha(1) end
-                        health:SetStatusBarColor(r, g, b, a)
+                        ns.RF_PaintHealthFill(health, s, mode, r, g, b, a, d, unit)
                     end
                 end
             end

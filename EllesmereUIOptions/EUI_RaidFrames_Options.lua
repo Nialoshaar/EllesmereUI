@@ -240,12 +240,11 @@ function ns.RF_BuildPartyPortrait(parent, y, W, PSSet)
         requireState = "disabled",
         rows = {
             { type="toggle", label="Clickable Portrait",
-              tooltip="Clicking or hovering the detached portrait acts like clicking or hovering the frame's bars.",
+              tooltip="Clicks and hovers act like the frame's bars.",
               get=function() return PV("partyPortraitClickable", false) end,
               set=function(v) PtSet("partyPortraitClickable", v or nil) end },
             { type="colorpicker", label="Background Color", hasAlpha=true,
-              tooltip="Fill color behind the detached portrait.",
-              disabled=function() return PV("partyPortraitShape", "portrait") == "none" end,
+                  disabled=function() return PV("partyPortraitShape", "portrait") == "none" end,
               disabledTooltip="This option requires a Shape other than None.",
               rawTooltip=true,
               get=function()
@@ -305,7 +304,7 @@ function ns.RF_BuildPartyPortrait(parent, y, W, PSSet)
           get=function() return PV("partyPortrait3dZoom", 100) end,
           set=function(v) PtSet("partyPortrait3dZoom", v) end },
         { type="slider", label="Character Size", min=50, max=200, step=1,
-          tooltip="Scales the 3D character from the portrait's bottom edge, for use with the full-body 3D Zoom range above 300.",
+          tooltip="Scales the 3D character. Use it with 3D Zoom above 300.",
           disabled=function()
               return PV("partyPortraitStyle", "none") ~= "detached" or not IsInside(PV("partyPortraitSide", "left"))
           end,
@@ -326,7 +325,7 @@ function ns.RF_BuildPartyPortrait(parent, y, W, PSSet)
 
     if PV("partyPortraitStyle", "none") ~= "detached" then return y end
 
-    -- Row 3 (Detached): Shape | Shape Border (custom colour or class coloured).
+    -- Row 3 (Detached): Shape | Shape Border (custom color or class colored).
     local shapeRow
     shapeRow, h = W:DualRow(parent, y,
         { type="dropdown", text="Shape",
@@ -405,7 +404,7 @@ function ns.RF_BuildPartyTargets(parent, y, W)
     local function Preview()
         if ns.partyPvActive() then ns.ShowPartyPreview() end
     end
-    -- Colour and background: the fingerprint-gated restyle and repaint.
+    -- Color and background: the fingerprint-gated restyle and repaint.
     local function PtSet(k, v)
         db.profile[k] = v
         ns.PT_Refresh()
@@ -417,7 +416,7 @@ function ns.RF_BuildPartyTargets(parent, y, W)
         ns._PT_Layout()
         Preview()
     end
-    local DARK_TIP = "Not available in Dark Mode. Dark Mode colors can be adjusted in Global Settings -> Colors."
+    local DARK_TIP = "Not available in Dark Mode. Dark Mode colors can be adjusted in Appearance -> Bars."
 
     _, h = W:SectionHeader(parent, "PARTY TARGETS", y); y = y - h
 
@@ -426,7 +425,7 @@ function ns.RF_BuildPartyTargets(parent, y, W)
     local on = db.profile.partyShowTargets == true   -- build time (the page rebuilds)
     _, h = W:DualRow(parent, y,
         { type="toggle", text="Enable Party Targets",
-          tooltip="Show a smaller secure target button beside each party frame. Left-click a button to target that party member's current target.",
+          tooltip="Adds a button beside each frame that targets that member's target.",
           disabled=function()
               local p = db.profile
               return not p.partyShowTargets and p.partyCompactMode and ns.PT_AlongStack(p, true)
@@ -440,7 +439,6 @@ function ns.RF_BuildPartyTargets(parent, y, W)
               Preview()
           end) },
         on and { type="toggle", text="Include Own Target",
-          tooltip="Also show your own target beside your frame.",
           -- Hide Self leaves no frame of yours to attach to.
           disabled=function() return db.profile.partyHideSelf == true end,
           disabledTooltip="Hide Self", requireState="disabled",
@@ -458,9 +456,9 @@ function ns.RF_BuildPartyTargets(parent, y, W)
     -- target frames' own keys).
     row, h = W:DualRow(parent, y,
         { type="dropdown", text="Fill Color",
-          values={ class = "Class Color", dark = "Dark Mode", classic = "Classic", custom = "Custom Color" },
-          order={ "class", "dark", "classic", "custom" },
-          tooltip="Class Color uses the class color for players and the reaction color for NPCs.",
+          values={ class = "Class Color", dark = "Dark Mode", classic = "Classic", custom = "Custom Color", customDynamic = "Custom Dynamic Colors" },
+          order={ "class", "dark", "classic", "custom", "customDynamic" },
+          tooltip="Custom Dynamic Colors blends between three colors by health.",
           getValue=function() return PV("partyTargetHealthColorMode", "class") end,
           setValue=function(v)
               PtSet("partyTargetHealthColorMode", v)
@@ -471,38 +469,20 @@ function ns.RF_BuildPartyTargets(parent, y, W)
           disabledTooltip=DARK_TIP, rawTooltip=true,
           getValue=function() return PV("partyTargetBgDarkness", 50) end,
           setValue=function(v) PtSet("partyTargetBgDarkness", v) end });  y = y - h
-    -- Custom fill swatch: live only in Custom mode, dimmed and blocked otherwise.
-    if not EllesmereUI._prebuilding then
-        local rgn = row._leftRegion
-        local swatch = EllesmereUI.BuildColorSwatch(
-            rgn, row:GetFrameLevel() + 3,
-            function()
-                local c = db.profile.partyTargetCustomFillColor
-                if c then return c.r, c.g, c.b, 1 end
-                return 37/255, 193/255, 29/255, 1
-            end,
-            function(r, g, b)
-                PtSet("partyTargetCustomFillColor", { r=r, g=g, b=b })
-            end, false, 20)
-        swatch:SetPoint("RIGHT", rgn._lastInline or rgn._control, "LEFT", -8, 0)
-        rgn._lastInline = swatch
-        -- Blocking overlay: non-clickable + tooltip unless Fill Color is Custom.
-        local block = CreateFrame("Frame", nil, swatch)
-        block:SetAllPoints()
-        block:SetFrameLevel(swatch:GetFrameLevel() + 10)
-        block:EnableMouse(true)
-        block:SetScript("OnEnter", function() EllesmereUI.ShowWidgetTooltip(swatch, "Only available with Custom fill color") end)
-        block:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
-        local function UpdateSwatchVis()
-            if PV("partyTargetHealthColorMode", "class") == "custom" then
-                swatch:SetAlpha(1); block:Hide()
-            else
-                swatch:SetAlpha(0.3); block:Show()
-            end
-        end
-        EllesmereUI.RegisterWidgetRefresh(UpdateSwatchVis)
-        UpdateSwatchVis()
-    end
+    -- The Custom Color swatch (live only in Custom mode) and the three gradient stops of Custom
+    -- Dynamic Colors, which take its place there.
+    EllesmereUI.BuildFillColorSwatches(row._leftRegion, {
+        mode = function() return PV("partyTargetHealthColorMode", "class") end,
+        getCustom = function()
+            local c = db.profile.partyTargetCustomFillColor
+            if c then return c.r, c.g, c.b end
+            return 37/255, 193/255, 29/255
+        end,
+        setCustom = function(r, g, b) PtSet("partyTargetCustomFillColor", { r=r, g=g, b=b }) end,
+        keys = { "partyTargetDynamicColor100", "partyTargetDynamicColor50", "partyTargetDynamicColor0" },
+        getStop = function(key) return PV(key, nil) end,
+        setStop = function(key, r, g, b) PtSet(key, { r=r, g=g, b=b }) end,
+    })
     -- Background Custom + Class swatch pair: clicking either toggles partyTargetBgClassColored, the inactive one dims (mirrors the fill picker).
     if not EllesmereUI._prebuilding then
         local rgn = row._rightRegion
@@ -515,7 +495,7 @@ function ns.RF_BuildPartyTargets(parent, y, W)
                 if cc then return cc.r, cc.g, cc.b, 1 end
                 return 1, 1, 1, 1
             end,
-            function() end, false, 20)
+            function() end, false, EllesmereUI.INLINE_SWATCH_SIZE)
         bgClassSwatch:SetScript("OnClick", function()
             PtSet("partyTargetBgClassColored", true)
             EllesmereUI:RefreshPage()
@@ -534,7 +514,7 @@ function ns.RF_BuildPartyTargets(parent, y, W)
             end,
             function(r, g, b)
                 PtSet("partyTargetCustomBgColor", { r=r, g=g, b=b })
-            end, false, 20)
+            end, false, EllesmereUI.INLINE_SWATCH_SIZE)
         bgSwatch._eabOrigClick = bgSwatch:GetScript("OnClick")
         bgSwatch:SetScript("OnClick", function(self)
             if PV("partyTargetBgClassColored", false) then
@@ -579,14 +559,14 @@ function ns.RF_BuildPartyTargets(parent, y, W)
           getValue=function() return PV("partyTargetHeight", 33) end,
           setValue=function(v) LaySet("partyTargetHeight", v) end });  y = y - h
 
-    -- Row 4: Position (+ offsets cog). Shows the side the frames actually
-    -- take (the Horizontal Frames setter's refresh re-reads it); a pick of
-    -- the side an unset Position shows (the kit's move included) is stored
-    -- as unset, so it keeps following the layout and the frame style.
-    -- Under the Party Frames kit the stacked frames' buff side is taken.
+    -- Row 4: Position (+ offsets cog) | Text Color (the target's name). Position shows the
+    -- side the frames actually take (the Horizontal Frames setter's refresh re-reads it); a
+    -- pick of the side an unset Position shows (the kit's move included) is stored as unset,
+    -- so it keeps following the layout and the frame style. Under the Party Frames kit the
+    -- stacked frames' buff side is taken.
     row, h = W:DualRow(parent, y,
         { type="dropdown", text="Position",
-          tooltip="Right by default, or Bottom with Horizontal Frames. With Frame Style: Party Frames, the side holding the buffs is not available.",
+          tooltip="Right by default, or Bottom with Horizontal Frames.",
           values={ top = "Top", bottom = "Bottom", left = "Left", right = "Right" },
           order={ "top", "bottom", "left", "right" },
           itemDisabled=function(v)
@@ -606,7 +586,46 @@ function ns.RF_BuildPartyTargets(parent, y, W)
               if db.profile.partyCompactMode and ns.PT_PositionAlongStack(v, db.profile.partyHorizontal) then return end
               LaySet("partyTargetPosition", (v ~= ns.PT_ShownSide(true)) and v or nil)
           end },
-        BLANK());  y = y - h
+        { type="multiSwatch", text="Text Color",
+          swatches = {
+            { tooltip = "Custom Color",
+              hasAlpha = false,
+              getValue = function()
+                  local c = db.profile.partyTargetCustomTextColor
+                  if c then return c.r, c.g, c.b, 1 end
+                  return 1, 1, 1, 1
+              end,
+              setValue = function(r, g, b)
+                  PtSet("partyTargetCustomTextColor", { r=r, g=g, b=b })
+              end,
+              onClick = function(self)
+                  if PV("partyTargetTextClassColored", false) then
+                      PtSet("partyTargetTextClassColored", false)
+                      EllesmereUI:RefreshPage()
+                      return
+                  end
+                  if self._eabOrigClick then self._eabOrigClick(self) end
+              end,
+              refreshAlpha = function()
+                  return PV("partyTargetTextClassColored", false) and 0.3 or 1
+              end },
+            { tooltip = "Class Color",
+              hasAlpha = false,
+              getValue = function()
+                  local _, ct = UnitClass("player")
+                  local cc = ct and EllesmereUI.GetClassColor(ct)
+                  if cc then return cc.r, cc.g, cc.b, 1 end
+                  return 1, 1, 1, 1
+              end,
+              setValue = function() end,
+              onClick = function()
+                  PtSet("partyTargetTextClassColored", true)
+                  EllesmereUI:RefreshPage()
+              end,
+              refreshAlpha = function()
+                  return PV("partyTargetTextClassColored", false) and 1 or 0.3
+              end },
+          } });  y = y - h
     EllesmereUI.BuildInlineCog(row._leftRegion, { title = "Target Position Offsets", rows = {
         { type="slider", label="X Offset", min=-100, max=100, step=1,
           get=function() return PV("partyTargetOffsetX", 0) end,
@@ -691,6 +710,14 @@ initFrame:SetScript("OnEvent", function(self)
         local v = db.profile[key]
         if v ~= nil then return v end
         return default
+    end
+    -- The stored key SGet / SWrite reach for key (party_<key> on a custom party
+    -- section), for an exact snapshot of the settings a picker may change.
+    local function SKey(key)
+        if optState._partyCtx and PARTY_KEY_SECTION[key] and IsPartySectionCustom(PARTY_KEY_SECTION[key]) then
+            return "party_" .. key
+        end
+        return key
     end
     -- Context-aware direct write, for color swatches that bypass SSet.
     local function SWrite(key, val)
@@ -854,7 +881,7 @@ initFrame:SetScript("OnEvent", function(self)
         end
         -- Preview swatch behind each row via ns.ResolveAbsorbStyleTex. Default Blizz
         -- Frames draws its in-game compound: tinted tiled stripes over the solid base
-        -- (ns.ApplyModernAbsorbBar / the _modernBase colour).
+        -- (ns.ApplyModernAbsorbBar / the _modernBase color).
         local modernSwatch = { base = { 0.776, 0.784, 1.0 }, tint = { 0.569, 0.588, 1.0 }, tile = true }
         absorbStyleValues._menuOpts = {
             itemHeight = 28,
@@ -875,18 +902,21 @@ initFrame:SetScript("OnEvent", function(self)
     }
     local allGrowthOrder        = { "DOWN", "UP", "RIGHT", "LEFT" }
 
-    -- Group Growth additionally offers the grid flow: ns._RF_GRID_ROWS groups
-    -- stack down the first column (G1 above G2) before the next column starts to
-    -- the right (G3 above G4) -- a 2x2 raid block instead of one long run. Unit
-    -- Growth has no such mode: a header's children only ever run along one axis.
+    -- Group Growth additionally offers the two grid flows, which wrap every
+    -- Groups Before Wrap (ns._RFGridSize) groups: "Down and then Right" stacks
+    -- them down a column (G1 above G2) before the next column starts to the
+    -- right, "Right and then Down" fills a row (G1 G2 G3) before the next row
+    -- starts below. Unit Growth has no such mode: a header's children only ever
+    -- run along one axis.
     local groupGrowthValues = {
         DOWN      = "Down",
         UP        = "Up",
         RIGHT     = "Right",
         LEFT      = "Left",
         DOWNRIGHT = "Down and then Right",
+        RIGHTDOWN = "Right and then Down",
     }
-    local groupGrowthOrder  = { "DOWN", "UP", "RIGHT", "LEFT", "DOWNRIGHT" }
+    local groupGrowthOrder  = { "DOWN", "UP", "RIGHT", "LEFT", "DOWNRIGHT", "RIGHTDOWN" }
 
     -- Merge Groups renders through Blizzard's flat header, which has a single
     -- column axis and cannot wrap into a grid, so the grid flow degrades to the
@@ -894,7 +924,7 @@ initFrame:SetScript("OnEvent", function(self)
     -- runtime). Report what actually renders instead of showing a value the
     -- merged grid ignores.
     local function ReadGroupGrowth(v)
-        if v == "DOWNRIGHT" and SVal("mergeGroups", false) then return "RIGHT" end
+        if ns._RFIsGridFlow(v) and SVal("mergeGroups", false) then return "RIGHT" end
         return v
     end
 
@@ -1174,7 +1204,7 @@ initFrame:SetScript("OnEvent", function(self)
         -- Every checkbox refresher, re-run together for mutual exclusion.
         local allRefreshFns = {}
         -- Shared edit-target glow, made on first use and again whenever the
-        -- accent changed (a glow takes its colour when it first plays).
+        -- accent changed (a glow takes its color when it first plays).
         local editGlow, glowR, glowG, glowB
 
         local function CheckboxRow(label, getVal, setVal, editTarget)
@@ -1591,7 +1621,6 @@ initFrame:SetScript("OnEvent", function(self)
     local function TexBgRowCfg(read, write)
         local function Dark() return read("healthColorMode", "class") == "dark" end
         return { type="toggle", label="Textured Background",
-            tooltip="Draws the bar texture on the health and power backgrounds too.",
             disabled=function()
                 if read("healthBarTexture", "atrocity") == "none" then return true end
                 if Dark() then return not ns.RF_TexBgOpaque(nil, true) end
@@ -1601,7 +1630,7 @@ initFrame:SetScript("OnEvent", function(self)
                 if read("healthBarTexture", "atrocity") == "none" then
                     return "This option requires a Health Bar Texture other than None."
                 end
-                if Dark() then return "This option requires a Dark Mode Fill of 100 (Global Settings > Colors)." end
+                if Dark() then return "This option requires a Dark Mode Fill of 100 (Appearance > Bars)." end
                 return "This option requires a Fill Opacity of 100."
             end,
             get=function() return read("textureBg", false) == true end,
@@ -1623,7 +1652,7 @@ initFrame:SetScript("OnEvent", function(self)
         maxHealthStyleOrder = maxHealthStyleOrder, MissingGlowDesc = MissingGlowDesc,
         optState = optState, PP = PP, ReadGroupGrowth = ReadGroupGrowth,
         ReloadAndUpdate = ReloadAndUpdate, SGet = SGet,
-        SGetPx = SGetPx, SSet = SSet, SVal = SVal, SWrite = SWrite,
+        SGetPx = SGetPx, SSet = SSet, SVal = SVal, SWrite = SWrite, SKey = SKey,
     }
 
     ---------------------------------------------------------------------------
@@ -1833,7 +1862,7 @@ initFrame:SetScript("OnEvent", function(self)
             -- Clearing the first-install flag re-captures position on reload.
             if db.sv then db.sv._capturedOnce_RF = nil end
             db:ResetProfile()
-            -- No reload here: Reset EUI Module Settings reloads after this returns.
+            -- No reload here: the Reset Settings tab reloads after this returns.
         end,
         -- Tears down all 6 Raid Frames preview mechanisms on cross-module
         -- switch (Real/Party/Size/HealthAnim/PowerAnim/HM previews).
@@ -2035,6 +2064,7 @@ initFrame:SetScript("OnEvent", function(self)
         if msg == "reset" then
             -- The reload first (RequestReload); the reset lands before it.
             EllesmereUI.RequestReload()
+            EllesmereUI.ProfileBackup_Take("reset", "EllesmereUIRaidFrames", "profile")
             db:ResetProfile()
             return
         end

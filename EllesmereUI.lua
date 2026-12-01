@@ -21,11 +21,11 @@ if IS_STANDALONE then
     shared.__euiCoreNS = EUI_NS
 end
 -------------------------------------------------------------------------------
---  Constants & Colours (BURNE STAY AWAY FROM THIS SECTION)
+--  Constants & Colors (BURNE STAY AWAY FROM THIS SECTION)
 -------------------------------------------------------------------------------
 --  Visual Settings  (edit these to adjust the look -- values only, no tables)
 -------------------------------------------------------------------------------
--- Accent colour -- canonical default: #0CD29D teal. The Forever client opens
+-- Accent color -- canonical default: #0CD29D teal. The Forever client opens
 -- on #DCA77F (soft bronze) instead; a chosen accent always wins over this.
 local DEFAULT_ACCENT_R, DEFAULT_ACCENT_G, DEFAULT_ACCENT_B = 12/255, 210/255, 157/255
 if EUI_CLIENT_FOREVER == true then
@@ -69,7 +69,7 @@ local THEME_BG_FILES = {
 -- layer at alpha 0, so nothing flashes), or at PLAYER_LOGIN for the player whose
 -- saved theme it is (EllesmereUI._PreloadLazyThemeBG).
 EllesmereUI._THEME_BG_LAZY = { ["Pixels"] = true }
--- Accent overlay per theme: its accent-coloured pieces (logo mark, rules, close X)
+-- Accent overlay per theme: its accent-colored pieces (logo mark, rules, close X)
 -- as white art, cropped to their band of the 1500x1154 canvas (x, y = top-left
 -- offset; w, h = size, all in canvas units). Drawn above the theme art and tinted
 -- with the live UI accent; built on the theme's first apply (CreateMainFrame).
@@ -80,10 +80,10 @@ EllesmereUI.THEME_ACCENT_OVERLAYS = {
 -- tight rect around its border; bx, by, bw, bh = outer rect of the border line
 -- itself and bd = its depth (the hover glow lights only that ring); gx, gy =
 -- centre of its X; gs = glyph size drawn over a copy (16 when absent); r, g, b =
--- the X colour; sh = alpha of the dark rim under a glyph; acc = alpha of a
+-- the X color; sh = alpha of the dark rim under a glyph; acc = alpha of a
 -- live-accent glyph stacked on top (art whose X comes from its accent overlay);
 -- ex, ey = top-left of the 76 unit square around the painted logo emblem; rr, rg,
--- rb = the logo badge ring colour. The collapse button and the collapsed mini
+-- rb = the logo badge ring color. The collapse button and the collapsed mini
 -- window rebuild their boxes and badge from these rects of the art on screen.
 EllesmereUI.THEME_CLOSE_BOX = {
     ["backgrounds\\eui-bg-new.png"] = { x = 1346, y = 114, w = 43, h = 41, gx = 1368, gy = 134,
@@ -187,7 +187,7 @@ local STYLE = {
     -- Slider  (white + alpha for track -- adapts to any background tint)
     SL_TRACK_R = 1, SL_TRACK_G = 1, SL_TRACK_B = 1,        -- track bg (white + alpha)
     SL_TRACK_A = 0.16,                                     -- track bg alpha
-    SL_FILL_A = 0.75,                                      -- filled portion alpha (colour = accent)
+    SL_FILL_A = 0.75,                                      -- filled portion alpha (color = accent)
     SL_INPUT_R = 0.030, SL_INPUT_G = 0.023, SL_INPUT_B = 0.018, -- input box background (darker than bg, stays as-is)
     SL_INPUT_A = 0.25,                                     -- input box alpha (all sliders)
     SL_INPUT_BRD_A = 0.12,                                 -- input box border alpha (white; a visible outline, dimmer than a dropdown's)
@@ -199,7 +199,7 @@ local STYLE = {
     -- Toggle  (white + alpha for off states -- adapts to any background tint)
     TG_OFF_R = 0.267, TG_OFF_G = 0.267, TG_OFF_B = 0.267,  -- track when OFF (#444)
     TG_OFF_A = 0.65,                                       -- track OFF alpha
-    TG_ON_A = 0.75,                                        -- track alpha at full ON (colour = accent)
+    TG_ON_A = 0.75,                                        -- track alpha at full ON (color = accent)
     TG_KNOB_OFF_R = 1, TG_KNOB_OFF_G = 1, TG_KNOB_OFF_B = 1, -- knob when OFF (white + alpha)
     TG_KNOB_OFF_A = 0.5,                                   -- knob OFF alpha
     TG_KNOB_ON_R = 1, TG_KNOB_ON_G = 1, TG_KNOB_ON_B = 1,  -- knob when ON
@@ -213,18 +213,18 @@ local STYLE = {
     BTN_BG_R = 0.089, BTN_BG_G = 0.080, BTN_BG_B = 0.072,  -- background
     BTN_BG_A = 0.6,
     BTN_BG_HA = 0.65,                                      -- background alpha hovered
-    BTN_BRD_A = 0.3,                                       -- border alpha (colour = white)
+    BTN_BRD_A = 0.3,                                       -- border alpha (color = white)
     BTN_BRD_HA = 0.45,                                     -- border alpha hovered
-    BTN_TXT_A = 0.55,                                      -- text alpha (colour = white)
+    BTN_TXT_A = 0.55,                                      -- text alpha (color = white)
     BTN_TXT_HA = 0.70,                                     -- text alpha hovered
 
     -- Dropdown
     DD_BG_R = 0.103, DD_BG_G = 0.095, DD_BG_B = 0.088,     -- background
     DD_BG_A = 0.9,
     DD_BG_HA = 0.98,                                       -- background alpha hovered
-    DD_BRD_A = 0.20,                                       -- border alpha (colour = white)
+    DD_BRD_A = 0.20,                                       -- border alpha (color = white)
     DD_BRD_HA = 0.30,                                      -- border alpha hovered
-    DD_TXT_A = 0.50,                                       -- selected value text alpha (colour = white)
+    DD_TXT_A = 0.50,                                       -- selected value text alpha (color = white)
     DD_TXT_HA = 0.60,                                      -- selected value text alpha hovered
     DD_ITEM_HL_A = 0.08,                                   -- menu item highlight alpha (hover)
     DD_ITEM_SEL_A = 0.04,                                  -- menu item highlight alpha (active selection)
@@ -284,7 +284,7 @@ local TEXT_WHITE      = { r = STYLE.TEXT_WHITE_R, g = STYLE.TEXT_WHITE_G, b = ST
 local TEXT_DIM        = { r = STYLE.TEXT_DIM_R, g = STYLE.TEXT_DIM_G, b = STYLE.TEXT_DIM_B, a = STYLE.TEXT_DIM_A }
 local TEXT_SECTION    = { r = STYLE.TEXT_SECTION_R, g = STYLE.TEXT_SECTION_G, b = STYLE.TEXT_SECTION_B, a = STYLE.TEXT_SECTION_A }
 
--- Dropdown widget colours: widgets reference DD_BG_*, DD_BRD_*, DD_TXT_* directly
+-- Dropdown widget colors: widgets reference DD_BG_*, DD_BRD_*, DD_TXT_* directly
 
 local CONTENT_PAD = 45
 local CONTENT_HEADER_TOP_PAD = 10  -- extra top padding on scroll content when header is present
@@ -374,7 +374,7 @@ EllesmereUI.PREVIEW_ROSTER = {
 }
 
 -- Font (Expressway lives in EllesmereUI/media)
-local EXPRESSWAY = MEDIA_PATH .. "fonts\\Expressway.ttf"
+local EXPRESSWAY = MEDIA_PATH .. "fonts\\EUI Highway.ttf"
 
 -- Locale system-font fallback for glyphs our fonts lack (CJK, Cyrillic). Resolved by
 -- EllesmereUI_Locale.lua from the EFFECTIVE locale (client or override); nil = Expressway.
@@ -739,7 +739,6 @@ local ADDON_ROSTER = {
     { folder = "EllesmereUIBags",              display = "Bags",                 search_name = "EllesmereUI Bags"                    },
     { folder = "EllesmereUIDataBars",          display = "DataBars",             search_name = "EllesmereUI DataBars"                },
     { folder = "EllesmereUIQuickdraw",         display = "Quickdraw",            search_name = "EllesmereUI Quickdraw"               },
-    { folder = "EllesmereUILoadoutManager",    display = "Loadout Manager",      search_name = "EllesmereUI Loadout Manager"         },
     { folder = "EllesmereUIGroupFinder",       display = "Group Finder",         search_name = "EllesmereUI Group Finder Premade Groups" },
     { folder = "EllesmereUIPartyMode",         display = "Party Mode",           search_name = "EllesmereUI Party Mode",             alwaysLoaded = true },
     { folder = "EllesmereUISimpleLootCouncil", display = "Simple Loot Council",  search_name = "EllesmereUI Simple Loot Council Loot Council" },
@@ -772,7 +771,6 @@ EllesmereUI.ADDON_GROUPS = {
             "EllesmereUIMythicTimer",
             "EllesmereUIDamageMeters",
             "EllesmereUIAuraBuffReminders",
-            "EllesmereUILoadoutManager",
             "EllesmereUISimpleLootCouncil",
         },
     },
@@ -837,8 +835,6 @@ end
 -- than sit in them disabled. Extend the set whenever a TOC gets that line.
 EllesmereUI.FOREVER_HIDDEN_ADDONS = {
     EllesmereUIMythicTimer = true, EllesmereUIFriends = true,
-    EllesmereUILoadoutManager = true,
-    EllesmereUIGroupFinder = true,
     -- Not an addon: the Dragon Riding profile pseudo-folder (its file returns at
     -- load on Forever), listed so the profile import/export checklists drop it.
     EllesmereUIDragonRiding = true,
@@ -851,16 +847,19 @@ EllesmereUI.FOREVER_ONLY_ADDONS = {
 -- Modules held back from the current release on every client: they leave the
 -- same lists and the packager does not ship their folder (.pkgmeta ignore);
 -- the tester zip ships every folder as the tree stands, held back or not
--- (owner 2026-10-20). The Loadout Manager never loads (its TOC is LoadOnDemand
--- and nothing loads it); a Group Finder listed here would stop at the top of
--- each runtime file. To ship one, drop it here, drop its TOC's LoadOnDemand
--- hold line and restore its .pkgmeta move-folders line. Simple Loot Council
--- is held back too (listed here, with the hold line in both its TOCs, and
--- .pkgmeta ignoring it); to switch it on locally for the guild's raid tests,
--- drop it here and drop the hold line from both TOCs.
+-- (owner 2026-10-20). A Group Finder listed here would stop at the top of
+-- each runtime file. To hold one back, list it here, give
+-- its TOC a LoadOnDemand hold line and swap its .pkgmeta move-folders line
+-- for an ignore line; to ship it, undo all three. Simple Loot Council is
+-- held back (listed here, with the hold line in both its TOCs, and .pkgmeta
+-- ignoring it); to switch it on locally for the guild's raid tests, drop it
+-- here and drop the hold line from both TOCs.
+-- The Loadout Manager is no module any more (2026-11-17: a tab of AuraBuff
+-- Reminders); it stays listed so a copy of its old folder left in an AddOns
+-- folder by a tester build stays inert (its runtime returns on this list).
 EllesmereUI.HELD_BACK_ADDONS = {
-    EllesmereUILoadoutManager = true,
     EllesmereUISimpleLootCouncil = true,
+    EllesmereUILoadoutManager = true, -- NOT a module (an AuraBuff Reminders tab): keeps an old tester folder inert
 }
 -- The set the running client leaves out.
 do
@@ -1043,6 +1042,8 @@ local IsAddonLoaded = C_AddOns.IsAddOnLoaded
 local EllesmereUI = _G.EllesmereUI or {}
 _G.EllesmereUI = EllesmereUI
 EllesmereUI.GLOBAL_KEY = "_EUIGlobal"
+-- The Appearance section's module key (Style, Motion, Glows, Text, Colors).
+EllesmereUI.APPEARANCE_KEY = "_EUIAppearance"
 EllesmereUI.ADDON_ROSTER = ADDON_ROSTER
 EllesmereUI.LOCALE_FONT_FALLBACK = LOCALE_FONT_FALLBACK
 -- Script the fallback stands in for: "cyrillic" | "cjk" | nil. Table field, not a
@@ -1313,43 +1314,202 @@ function EllesmereUI.RealmGroupName()
     return GDAPI_REALMTYPE_NORMAL
 end
 
--- Moves store[old] to store[key] unless key already holds an entry; old goes
--- either way.
-local function AdoptCharEntry(store, old, key)
-    if store[old] ~= nil then
-        if store[key] == nil then store[key] = store[old] end
-        store[old] = nil
+-- The ruleset a WoW Forever realm name ends in: "CAMWOWEU5Realm7PvE" (or, as
+-- GetRealmName words it, "CAMWOW EU5 Realm 7 PvE") -> "PvE"; also "PvP", "RP"
+-- and "RPPvP". The realms of one ruleset differ only before it. nil for a
+-- name of any other form, or one the game withholds.
+function EllesmereUI.RealmRulesetSuffix(realm)
+    realm = EllesmereUI.PlainString(realm)
+    return realm and realm:match("Realm%s*%d+%s*(%a+)$") or nil
+end
+
+-------------------------------------------------------------------------------
+--  Per-character data: EllesmereUIDB.chars[guid] = { [feature] = data }.
+--  One roster for every feature, by player GUID (a rename keeps it). Never
+--  exported (FULL_EXPORT_EXCLUDED). Entries the char_roster_v1 migration
+--  could not tie to a GUID sit under "Name-Realm" ("Name-Ruleset" on WoW
+--  Forever) until that character next logs in, when Chars() moves them.
+-------------------------------------------------------------------------------
+
+-- This character's GUID; nil while it cannot be read.
+function EllesmereUI.CharGUID()
+    local guid = UnitGUID("player")
+    if not guid or issecretvalue(guid) then return nil end
+    return guid
+end
+
+-- Moves this character's name-keyed entries onto its GUID (fields already
+-- there win). Once a session, as soon as the GUID and the name read: before
+-- login, the game's placeholder for a name it has not loaded is no name.
+local _rosterAdopted
+
+-- This character's name as the roster stores it (with the surname on WoW Forever); nil if unreadable.
+local function RosterName()
+    local Plain = EllesmereUI.PlainString
+    local first, surname = (UnitNameUnmodified or UnitName)("player")
+    first = Plain(first)
+    return first and EllesmereUI.WithSurname(first, Plain(surname), true)
+end
+
+local function AdoptNamedEntries(chars)
+    local guid, name = EllesmereUI.CharGUID(), UnitName("player")
+    if not guid or not name or issecretvalue(name) or (name == UNKNOWNOBJECT and not IsLoggedIn()) then return end
+    _rosterAdopted = true
+    -- A GUID changed (WoW Forever only: its GUIDs may lose their realm part,
+    -- while a name is unique across the region): a GUID the roster does not
+    -- know takes over the entry of the same name and ruleset, but only when
+    -- that entry's class is this character's and its level is not above this
+    -- character's. A moved character keeps both; a reroll under a freed name
+    -- starts again at level 1. Race can be changed, so it is not compared.
+    -- Latest seen wins; nothing moves while the class or level cannot be read.
+    if EllesmereUI.IS_FOREVER and type(chars[guid]) ~= "table" then
+        local Plain = EllesmereUI.PlainString
+        local full, realm = RosterName(), Plain(EllesmereUI.RealmGroupName())
+        local _, class = UnitClass("player")
+        class = Plain(class)
+        local level = UnitLevel("player")
+        if type(level) ~= "number" or issecretvalue(level) or level < 1 then level = nil end
+        if full and realm and class and level then
+            local oldKey, oldSeen
+            for key, c in pairs(chars) do
+                if type(c) == "table" and c.name == full and c.realm == realm and c.class == class
+                    and type(c.level) == "number" and c.level <= level
+                    and (not oldKey or (c.seen or 0) > oldSeen) then
+                    oldKey, oldSeen = key, c.seen or 0
+                end
+            end
+            if oldKey then
+                chars[guid], chars[oldKey] = chars[oldKey], nil
+            end
+        end
+    end
+    local mine = chars[guid]
+    local realms = { EllesmereUI.RealmGroupName() or "", GetRealmName() or "",
+        GetNormalizedRealmName and GetNormalizedRealmName() or "" }
+    for _, realm in ipairs(realms) do
+        local key = name .. "-" .. realm
+        local old = chars[key]
+        if type(old) == "table" then
+            if type(mine) ~= "table" then mine = {}; chars[guid] = mine end
+            for k, v in pairs(old) do
+                if mine[k] == nil then mine[k] = v end
+            end
+        end
+        chars[key] = nil
     end
 end
 
--- Per-character key. Retail: "Name<sep>Realm". WoW Forever: the character's
--- GUID (nil while it cannot be read), since a first name is not unique there
--- and a GUID survives a rename. Each store passed in takes over what older
--- builds filed under "Name<sep>Ruleset" or "Name<sep>Realm"; nothing files
--- those keys any more, so an entry two characters shared goes to the first
--- of them to log in.
-function EllesmereUI.CharKey(sep, ...)
-    local name, group = UnitName("player"), EllesmereUI.RealmGroupName()
-    if not name or not group then return nil end
-    if not EllesmereUI.IS_FOREVER then return name .. sep .. group end
-    local guid = UnitGUID("player")
-    if not guid or issecretvalue(guid) then return nil end
-    local byGroup, byRealm
-    for i = 1, select("#", ...) do
-        local store = select(i, ...)
-        if type(store) == "table" then
-            if not byGroup then
-                byGroup, byRealm = name .. sep .. group, name .. sep .. (GetRealmName() or "")
-            end
-            AdoptCharEntry(store, byGroup, guid)
-            AdoptCharEntry(store, byRealm, guid)
+-- The roster; nil without the account DB.
+function EllesmereUI.Chars()
+    local db = EllesmereUIDB
+    if type(db) ~= "table" then return nil end
+    local chars = db.chars
+    if type(chars) ~= "table" then chars = {}; db.chars = chars end
+    if not _rosterAdopted then AdoptNamedEntries(chars) end
+    return chars
+end
+
+-- This character's entry; create builds it. nil while the GUID is unknown.
+function EllesmereUI.CharEntry(create)
+    local chars, guid = EllesmereUI.Chars(), EllesmereUI.CharGUID()
+    if not chars or not guid then return nil end
+    local c = chars[guid]
+    if type(c) ~= "table" then
+        if not create then return nil end
+        c = {}
+        chars[guid] = c
+    end
+    return c
+end
+
+-- This character's table for one feature; create builds it.
+function EllesmereUI.CharData(field, create)
+    local c = EllesmereUI.CharEntry(create)
+    if not c then return nil end
+    local d = c[field]
+    if type(d) ~= "table" then
+        if not create then return nil end
+        d = {}
+        c[field] = d
+    end
+    return d
+end
+
+-- Who each character is, on its entry beside the feature data, written by
+-- that character at login, level-up and logout:
+--   name      the full name (with the surname on WoW Forever)
+--   realm     the realm (retail) or ruleset (WoW Forever): RealmGroupName
+--   realmKey  the realm as mail addresses it ("Area52"); the ruleset on WoW Forever
+--   class, race (file tokens: "MAGE", "Scourge"), level, faction
+--   seen      time() of the last write
+-- A read that comes back unknown or secret keeps the stored value.
+local function RecordIdentity(level)
+    local c = EllesmereUI.CharEntry(true)
+    if not c then return end
+    local Plain = EllesmereUI.PlainString
+    c.name = RosterName() or c.name
+    c.realm = Plain(EllesmereUI.RealmGroupName()) or c.realm
+    if EllesmereUI.IS_FOREVER then
+        c.realmKey = c.realm
+    else
+        c.realmKey = Plain(GetNormalizedRealmName and GetNormalizedRealmName()) or c.realmKey
+    end
+    local _, class = UnitClass("player")
+    c.class = Plain(class) or c.class
+    local _, race = UnitRace("player")
+    c.race = Plain(race) or c.race
+    level = level or UnitLevel("player")
+    if type(level) == "number" and not issecretvalue(level) and level > 0 then c.level = level end
+    c.faction = Plain((UnitFactionGroup("player"))) or c.faction
+    c.seen = time()
+end
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_LOGIN")
+    f:RegisterEvent("PLAYER_LEVEL_UP")
+    f:RegisterEvent("PLAYER_LOGOUT")
+    f:SetScript("OnEvent", function(_, event, newLevel)
+        RecordIdentity(event == "PLAYER_LEVEL_UP" and newLevel or nil)
+    end)
+end
+
+-- Every character's table for one feature: { [roster key] = data }. A new
+-- table each call; its values are the stored ones.
+function EllesmereUI.CharFieldMap(field)
+    local out = {}
+    local chars = EllesmereUI.Chars()
+    if not chars then return out end
+    for key, c in pairs(chars) do
+        if type(c) == "table" and type(c[field]) == "table" then out[key] = c[field] end
+    end
+    return out
+end
+
+-- Drops one character's data for one feature (an entry left empty goes).
+function EllesmereUI.ForgetCharField(key, field)
+    local chars = EllesmereUIDB and EllesmereUIDB.chars
+    local c = type(chars) == "table" and chars[key]
+    if type(c) ~= "table" then return end
+    c[field] = nil
+    if next(c) == nil then chars[key] = nil end
+end
+
+-- Drops one feature's data from every character (an entry left empty goes).
+function EllesmereUI.ClearCharField(field)
+    local chars = EllesmereUIDB and EllesmereUIDB.chars
+    if type(chars) ~= "table" then return end
+    for key, c in pairs(chars) do
+        if type(c) == "table" then
+            c[field] = nil
+            if next(c) == nil then chars[key] = nil end
         end
     end
-    return guid
 end
 
 -- "Name-Realm" whisper/invite target. With realmName it builds (realm wins,
 -- spaces stripped); with a finished name alone it only collapses a stacked realm.
+-- WoW Forever gets the bare full name ("Name Surname", any "-Realm" dropped):
+-- names are unique per region there, and Blizzard's own invites pass no realm.
 function EllesmereUI.BuildFullName(charName, realmName)
     -- type()/issecretvalue() before any comparison: `== ""` on a secret throws.
     if type(charName) ~= "string" then return nil end
@@ -1359,6 +1519,8 @@ function EllesmereUI.BuildFullName(charName, realmName)
     -- Character names hold no hyphen, so the first one splits name from realm.
     local base, suffix = charName:match("^([^%-]+)%-(.+)$")
     base = base or charName
+    -- Forever is realmless: the server only finds "Name Surname", never "-Realm".
+    if EllesmereUI.IS_FOREVER then return base end
 
     if type(realmName) == "string" and not (issecretvalue and issecretvalue(realmName)) then
         local realm = (realmName:gsub("%s+", ""))
@@ -1419,7 +1581,7 @@ EllesmereUI.EYE_VISIBLE_ICON   = MEDIA_PATH .. "icons\\eui-visible.png"
 EllesmereUI.EYE_INVISIBLE_ICON = MEDIA_PATH .. "icons\\eui-invisible.png"
 EllesmereUI.UNLOCK_ICON     = MEDIA_PATH .. "icons\\unlockmode.png"
 
--- Shared chat/tooltip colour escapes. Leave codes inside L()/Lf() literals alone:
+-- Shared chat/tooltip color escapes. Leave codes inside L()/Lf() literals alone:
 -- that text is the translation key.
 EllesmereUI.COLOR_CODES = {
     WHITE = "|cffffffff",
@@ -2883,6 +3045,10 @@ EllesmereUI._IS_STANDALONE  = IS_STANDALONE
 --               tracker, whose spot lives in the shared Edit Mode layout and
 --               takes a reload to change)
 --    linkedKeys (table)  list of element keys that move with this one
+--    elementOptions (table) where the cog menu's Element Options goes, in the
+--               shape of an _ELEMENT_SETTINGS_MAP entry: { module, page,
+--               sectionName, preSelectFn, highlightText }. module may be a
+--               plugin's (EllesmereUI.GetPluginModuleKey)
 --    noResize   (boolean) true for Blizzard elements that cannot be resized
 --    sizeFixedByLook (boolean) the current look fixes the element's size
 --               (Blizzard Style unit frames): getSize reports that look's size,
@@ -2930,6 +3096,7 @@ function EllesmereUI.MakeUnlockElement(opts)
         isPositionHeld = opts.isPositionHeld,
         noSpecLayout  = opts.noSpecLayout,
         linkedKeys    = opts.linkedKeys,
+        elementOptions = opts.elementOptions,
         noResize          = opts.noResize,
         linkedDimensions  = opts.linkedDimensions,
         -- noInitHook: self-positioning element; ApplySavedPositions /
@@ -2939,6 +3106,9 @@ function EllesmereUI.MakeUnlockElement(opts)
         saveRawPosition   = opts.saveRawPos,
         noAnchorTarget    = opts.noAnchorTarget,
         noAnchorTo        = opts.noAnchorTo,
+        -- anchorStandIn: function -> frame children measure against while this
+        -- element rides the cursor (nil otherwise).
+        anchorStandIn     = opts.anchorStandIn,
         -- allowMatchSource: show the width/height MATCH buttons even when resize is
         -- disabled (noResize), so the element can size-match TO another element.
         -- noSizeMatchTarget: other elements may NOT size-match TO this one.
@@ -2950,10 +3120,6 @@ function EllesmereUI.MakeUnlockElement(opts)
         -- is impossible (action bars in Blizzard Style, where EUI does not control
         -- sizing). Clearing an existing match stays allowed.
         matchUnavailable  = opts.matchUnavailable,
-        -- keepMoverWhenAnchored: isAnchored() reflecting a module option (ERB "Anchor
-        -- To") still gets a mover -- position-locked (no drag/nudge/anchor link), but
-        -- resize and width/height matching stay available.
-        keepMoverWhenAnchored = opts.keepMoverWhenAnchored,
         -- moverBg: optional {r,g,b} tint for the mover background (default: dark overlay).
         -- moverTooltip: optional hover tooltip (string or function) on the mover
         -- (first use: CDM's Additional Bar Offset marker).
@@ -3412,7 +3578,7 @@ end
 -------------------------------------------------------------------------------
 --  Slash commands
 -------------------------------------------------------------------------------
-EllesmereUI.VERSION = "9.8.4"
+EllesmereUI.VERSION = "10.0.2"
 
 -- Register this addon's version into a shared global table (taint-free at load time)
 if not _G._EUI_AddonVersions then _G._EUI_AddonVersions = {} end
@@ -3703,10 +3869,10 @@ end
 C_Timer.After(2, function()
     if EllesmereUIDB and EllesmereUIDB.firstInstallPopupShown then
         -- Defer while any intro popup is still pending/open; each runs the conflict check itself
-        -- when dismissed (the Kick Tracker and style choice popup files, plus the 12.1 launch
-        -- video announcement in EllesmereUI_VideoGuides.lua).
+        -- when dismissed (the 10.0, Kick Tracker and style choice popup files, plus the 12.1
+        -- launch video announcement in EllesmereUI_VideoGuides.lua).
         if EllesmereUI._launchVideoIntroPending or EllesmereUI._kickTrackerIntroPending
-           or EllesmereUI._styleChoicePending then return end
+           or EllesmereUI._release10IntroPending or EllesmereUI._styleChoicePending then return end
         EllesmereUI._RunConflictCheck()
     end
 end)
@@ -3796,6 +3962,7 @@ SlashCmdList.EUIRESETHINT = function()
             EllesmereUIDB.bagCategoryTipSeen = nil
             EllesmereUIDB.inlineCogTipSeen = nil
             EllesmereUIDB.cogSeen = nil
+            EllesmereUIDB.appearanceNewSeen = nil
         end
         EllesmereUI.Print(EllesmereUI.L("|cff00ff00[EllesmereUI]|r All hints reset. /reload to see them again."))
     end)
@@ -4107,6 +4274,32 @@ function EllesmereUI.SpellIDOn()
     return db ~= nil and db.showSpellID ~= false
 end
 
+-- Relaxed Animations (EllesmereUI_Motion.lua); nil while the feature is off.
+-- Read by EllesmereUI.CloseWindow and the escape-close registry (PLAYER_LOGIN below).
+local M
+EllesmereUI.Motion.setters[#EllesmereUI.Motion.setters + 1] = function(v) M = v end
+
+-- Set by the escape-close registry at PLAYER_LOGIN: escRefresh() re-reads
+-- which registered windows are open.
+local escRefresh
+local function HideWindow(f) f:Hide() end
+
+-- Closes a plain window of ours the player asked to close. While Relaxed
+-- Animations is on it fades out, then hide(frame) runs (default
+-- frame:Hide()); off, or when the departure is refused (blocked, a protected
+-- window in combat), hide runs now. keep: the edge a window that opened with
+-- M.Reveal keeps ("LEFT" / "RIGHT"); it closes back behind that edge
+-- (M.Conceal), the fade only when the conceal is refused. Programmatic and
+-- forced closes hide the window themselves.
+function EllesmereUI.CloseWindow(frame, hide, keep)
+    hide = hide or HideWindow
+    if M and ((keep and M.Conceal(frame, keep, hide)) or M.Depart(frame, "window", hide)) then
+        if escRefresh then escRefresh() end
+        return
+    end
+    hide(frame)
+end
+
 -------------------------------------------------------------------------------
 --  Init  +  Demo Modules  (temporary placeholder content)
 -------------------------------------------------------------------------------
@@ -4148,6 +4341,15 @@ initFrame:SetScript("OnEvent", function(self, event)
     --              one that must never be a controller-cursor root (Unlock Mode)
     --    padOnly   counts only when a controller was in use at its show (popups,
     --              dimmers, Unlock Mode); otherwise it never touches the proxy
+    --    arrive    fades in as it opens while Relaxed Animations is on (not with
+    --              padOnly): a plain window of ours that nothing else fades and
+    --              whose alpha no other code writes; a secure window never does.
+    --              Escape without onEscape closes it through EllesmereUI.CloseWindow,
+    --              a window fading out counts as closed, and a Show or
+    --              SetShown(true) while it fades out keeps it up. Hidden and
+    --              shown again in one frame, it never left the screen: no fade
+    --    closeAtOnce  with arrive: only the opening fades; Escape hides it at
+    --              once (the bag windows: their closes all hide at once)
     --  Controller Back while the gamepad pointer is in control closes every open
     --  window in one pass: Blizzard turns the pointer off after that press.
     ---------------------------------------------------------------------------
@@ -4171,10 +4373,11 @@ initFrame:SetScript("OnEvent", function(self, event)
             return m(f) and true or false
         end
 
+        -- A window fading out (EllesmereUI.CloseWindow) counts as closed.
         local function AnyOpen()
             for i = 1, #escFrames do
                 local f = escFrames[i]
-                if f:IsShown() and not IsModal(f) then return true end
+                if f:IsShown() and not IsModal(f) and not (M and M.Departing(f)) then return true end
             end
             for i = 1, #padOpen do
                 local f = padOpen[i]
@@ -4200,9 +4403,44 @@ initFrame:SetScript("OnEvent", function(self, event)
             if AnyOpen() then proxy:Show() else proxy:Hide() end
         end
 
+            escRefresh = RefreshProxy
+
+        -- The show handler of a window registered with arrive. A window that is
+        -- protected only through secure buttons it holds (the bags' item
+        -- buttons) still fades: only its alpha changes; a secure window never
+        -- does. A window hidden earlier in the same frame never left the
+        -- screen (the bags' close and reopen inside Blizzard's OpenAllBags at
+        -- a merchant), so it does not fade in again.
+        local hidAt = setmetatable({}, { __mode = "k" })
+        local function ArriveShown(f)
+            RefreshProxy()
+            if M and hidAt[f] ~= GetTime() then
+                local _, explicit = f:IsProtected()
+                if not explicit then M.Arrive(f, "window") end
+            end
+        end
+        local function ArriveHidden(f)
+            if M then hidAt[f] = GetTime() end
+            RefreshProxy()
+        end
+
+        -- Post-hook of an arrive window's Show and SetShown: shown again while
+        -- it fades out, it stays up (and counts as open again). While off one
+        -- call that returns at once.
+        local function StayShown(f)
+            if M and f:IsShown() and M.Stay(f) then RefreshProxy() end
+        end
+        local stayHooked = setmetatable({}, { __mode = "k" })
+
         local function CloseOne(f)
-            local onEscape = escOpts[f].onEscape
-            if onEscape then onEscape(f) else f:Hide() end
+            local opts = escOpts[f]
+            if opts.onEscape then
+                opts.onEscape(f)
+            elseif opts.arrive and not opts.closeAtOnce then
+                EllesmereUI.CloseWindow(f)
+            else
+                f:Hide()
+            end
         end
 
         -- Controller close-all pass over the snapshot in closeList.
@@ -4226,7 +4464,7 @@ initFrame:SetScript("OnEvent", function(self, event)
                 end
                 for i = #escFrames, 1, -1 do
                     local f = escFrames[i]
-                    if f:IsShown() and not IsModal(f) then n = n + 1; closeList[n] = f end
+                    if f:IsShown() and not IsModal(f) and not (M and M.Departing(f)) then n = n + 1; closeList[n] = f end
                 end
                 -- A failing onEscape must not leave the proxy stuck in `closing`.
                 closing = true
@@ -4249,7 +4487,7 @@ initFrame:SetScript("OnEvent", function(self, event)
             end
             for i = #escFrames, 1, -1 do
                 local f = escFrames[i]
-                if f:IsShown() and not IsModal(f) then
+                if f:IsShown() and not IsModal(f) and not (M and M.Departing(f)) then
                     CloseOne(f)
                     if AnyOpen() then self:Show() end
                     return
@@ -4291,8 +4529,14 @@ initFrame:SetScript("OnEvent", function(self, event)
             end
             if opts.modal then escModal[#escModal + 1] = frame end
             escFrames[#escFrames + 1] = frame
-            frame:HookScript("OnShow", RefreshProxy)
-            frame:HookScript("OnHide", RefreshProxy)
+            frame:HookScript("OnShow", opts.arrive and ArriveShown or RefreshProxy)
+            frame:HookScript("OnHide", opts.arrive and ArriveHidden or RefreshProxy)
+            -- A window that never fades out needs no keep-up hooks.
+            if opts.arrive and not opts.closeAtOnce and not stayHooked[frame] then
+                stayHooked[frame] = true
+                hooksecurefunc(frame, "Show", StayShown)
+                hooksecurefunc(frame, "SetShown", StayShown)
+            end
         end
 
         -- The options page pool (EllesmereUI_FramePool.lua) resets a frame it hands
@@ -4339,11 +4583,12 @@ initFrame:SetScript("OnEvent", function(self, event)
 
     -- Add EllesmereUI + Unlock Mode buttons to the Game Menu (pause menu); both share a single Layout hook to avoid double-push conflicts.
     if GameMenuFrame and not EllesmereUI._GetFFD(GameMenuFrame).euiBtn then
-        -- Game menu frame+button skinning lives in EllesmereUIBlizzardSkin (EUI_BlizzardSkin_Dialogs.lua) so it only
-        -- applies when that addon is enabled; detect whether the skin is active so EUI's own buttons match the skinned menu style.
-        local _blizzSkinLoaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("EllesmereUIBlizzardSkin")
-        -- "Reskin Pause Menu" is an independent toggle (default on); the migration blizzskin_reskin_master_split_v1 seeds reskinGameMenu for existing users.
-        local _reskinMenu = _blizzSkinLoaded and (not EllesmereUIDB or EllesmereUIDB.reskinGameMenu ~= false)
+        -- The pause menu's skin lives in Blizzard Skins+ (its window packs, the
+        -- Pause Menu card), which also dresses these two buttons as window
+        -- buttons. While it skins the menu, their labels take the house font
+        -- here, as the menu's own buttons do. Defined only while Blizzard
+        -- Skins+ loads.
+        local _reskinMenu = EllesmereUI.GameMenuWindowStyle ~= nil and EllesmereUI.GameMenuWindowStyle() == "eui"
 
         local btn = CreateFrame("Button", "EllesmereUI_GameMenuButton", GameMenuFrame, "MainMenuFrameButtonTemplate")
         btn:SetSize(200, 35)
@@ -4380,78 +4625,12 @@ initFrame:SetScript("OnEvent", function(self, event)
         end)
         EllesmereUI._GetFFD(GameMenuFrame).unlockBtn = unlockBtn
 
-        -- Skin our custom buttons the same way as pooled Blizzard buttons
-        if _reskinMenu then
-            for _, customBtn in ipairs({ btn, unlockBtn }) do
-                local regions = { customBtn:GetRegions() }
-                for j = 1, #regions do
-                    local r = regions[j]
-                    if r and r:IsObjectType("Texture") and r ~= customBtn:GetFontString() then
-                        r:SetAlpha(0)
-                    end
-                end
-                if customBtn.Left then customBtn.Left:SetAlpha(0) end
-                if customBtn.Middle then customBtn.Middle:SetAlpha(0) end
-                if customBtn.Right then customBtn.Right:SetAlpha(0) end
-                for _, texKey in ipairs({ "Left", "Middle", "Right" }) do
-                    local tex = customBtn[texKey]
-                    if tex and tex.SetAlpha then
-                        hooksecurefunc(tex, "SetAlpha", function(self, a)
-                            if a > 0 then self:SetAlpha(0) end
-                        end)
-                    end
-                end
-                local inset = CreateFrame("Frame", nil, customBtn)
-                inset:SetPoint("TOPLEFT", 2, -2)
-                inset:SetPoint("BOTTOMRIGHT", -2, 2)
-                inset:SetFrameLevel(customBtn:GetFrameLevel())
-                local cBg = inset:CreateTexture(nil, "BACKGROUND", nil, -6)
-                cBg:SetAllPoints()
-                local c=EllesmereUIDB and EllesmereUIDB.popupMenuButtonBackgroundColor or {r=.1,g=.1,b=.1,a=.8}
-                cBg:SetColorTexture(c.r,c.g,c.b,c.a == nil and .8 or c.a)
-                EllesmereUI._GetFFD(customBtn).gameMenuInset=inset
-                EllesmereUI._GetFFD(customBtn).gameMenuButtonBg=cBg
-                if EllesmereUI._applyBlizzardConfiguredBorder then EllesmereUI._applyBlizzardConfiguredBorder(inset,"popupMenuButton",1) end
-                local hl = customBtn:CreateTexture(nil, "HIGHLIGHT")
-                hl:SetAllPoints(inset)
-                hl:SetColorTexture(1, 1, 1, 0.1)
-                local cfs = customBtn:GetFontString()
-                if cfs then
-                    local euiFont = EllesmereUI.GetFontPath() or nil
-                    local _, size, flags = cfs:GetFont()
-                    cfs:SetFont(euiFont or "Fonts\\FRIZQT__.TTF", (size or 14) - 2, flags or "")
-                    -- Native mode keeps the branded inline-code labels set by
-                    -- the Layout hook; only explicit modes flat-recolor.
-                    if EllesmereUI._getPopupMenuElementMode
-                       and EllesmereUI._getPopupMenuElementMode() ~= "native"
-                       and EllesmereUI._getPopupMenuButtonTextColor then
-                        local r,g,b=EllesmereUI._getPopupMenuButtonTextColor()
-                        cfs:SetTextColor(r,g,b,1)
-                    end
-                end
-            end
-        end
-
         local _gameMenuBaseHeight = nil
         hooksecurefunc(GameMenuFrame, "Layout", function()
             if InCombatLockdown() then
                 btn:Hide()
                 unlockBtn:Hide()
                 return
-            end
-
-            -- Re-apply accent color to header text on every open (only when skinned)
-            if _reskinMenu then
-                local header = GameMenuFrame.Header
-                if header then
-                    local headerText = header.Text
-                    if headerText and headerText.SetTextColor then
-                        if EllesmereUI._getPopupMenuButtonTextColor then
-                            local r,g,b=EllesmereUI._getPopupMenuButtonTextColor()
-                            headerText:SetTextColor(r,g,b,1)
-                        end
-                    end
-                end
             end
 
             -- Determine which buttons are visible
@@ -4487,27 +4666,17 @@ initFrame:SetScript("OnEvent", function(self, event)
             local lastBtn = anchorBtn
             local euiFont = EllesmereUI.GetFontPath() or "Fonts\\FRIZQT__.TTF"
             local btnFontSize = 13
-            -- Branded two-tone labels are the default (native mode, or when BlizzardSkin is not
-            -- loaded) -- applied via inline color codes in SetText, which works with the
-            -- pause-menu reskin off too. Only an explicitly chosen Element & Text Color mode switches to a plain label + whole-string recolor (inline codes would override SetTextColor otherwise).
-            local elemMode = EllesmereUI._getPopupMenuElementMode
-                and EllesmereUI._getPopupMenuElementMode() or "native"
-            local brandHex
-            if elemMode == "native" then
-                local EG = EllesmereUI.ELLESMERE_GREEN or { r = .27, g = .86, b = .49 }
-                brandHex = EllesmereUI.HexColor(EG.r, EG.g, EG.b)
-            end
+            -- Branded two-tone labels, through inline color codes in SetText, so they
+            -- read the same on Blizzard's menu and on the skinned one.
+            local EG = EllesmereUI.ELLESMERE_GREEN or { r = .27, g = .86, b = .49 }
+            local brandHex = EllesmereUI.HexColor(EG.r, EG.g, EG.b)
 
             if showEUI then
                 btn:Show()
-                if brandHex then
-                    btn:SetText(brandHex .. "Ellesmere|r|cffffffffUI|r")
-                else
-                    btn:SetText("EllesmereUI")
-                end
+                btn:SetText(brandHex .. "Ellesmere|r|cffffffffUI|r")
                 if _reskinMenu then
                     local fs = btn:GetFontString()
-                    if fs then fs:SetFont(euiFont, btnFontSize, ""); if not brandHex and EllesmereUI._getPopupMenuButtonTextColor then local r,g,b=EllesmereUI._getPopupMenuButtonTextColor(); fs:SetTextColor(r,g,b,1) end end
+                    if fs then fs:SetFont(euiFont, btnFontSize, "") end
                 end
                 btn:ClearAllPoints()
                 btn:SetPoint("TOP", lastBtn, "BOTTOM", 0, -12)
@@ -4516,26 +4685,24 @@ initFrame:SetScript("OnEvent", function(self, event)
             end
             if showUnlock then
                 unlockBtn:Show()
-                if brandHex then
-                    unlockBtn:SetText(brandHex .. "EUI|r |cffffffffUnlock Mode|r")
-                else
-                    unlockBtn:SetText("EUI Unlock Mode")
-                end
+                unlockBtn:SetText(brandHex .. "EUI|r |cffffffffUnlock Mode|r")
                 if _reskinMenu then
                     local fs2 = unlockBtn:GetFontString()
-                    if fs2 then fs2:SetFont(euiFont, btnFontSize, ""); if not brandHex and EllesmereUI._getPopupMenuButtonTextColor then local r,g,b=EllesmereUI._getPopupMenuButtonTextColor(); fs2:SetTextColor(r,g,b,1) end end
+                    if fs2 then fs2:SetFont(euiFont, btnFontSize, "") end
                 end
                 unlockBtn:ClearAllPoints()
                 unlockBtn:SetPoint("TOP", lastBtn, "BOTTOM", 0, showEUI and -4 or -12)
-                extraH = extraH + (showEUI and 40 or 40)
+                extraH = extraH + 40
             end
 
-            -- Push all Blizzard buttons below the anchor down
-            local anchorBottom = anchorBtn:GetBottom()
-            if anchorBottom then
+            -- Move every Blizzard button laid out after the anchor down. Their order is
+            -- layoutIndex, the key Blizzard's layout sorts by, never a screen position:
+            -- a button has no rect until it has been drawn once.
+            local anchorIndex = anchorBtn.layoutIndex
+            if anchorIndex then
                 for menuBtn in GameMenuFrame.buttonPool:EnumerateActive() do
-                    local top = menuBtn:GetTop()
-                    if top and top < anchorBottom + 2 then
+                    local idx = menuBtn.layoutIndex
+                    if idx and idx > anchorIndex then
                         local p, rel, rp, x, y = menuBtn:GetPoint(1)
                         if p then
                             menuBtn:ClearAllPoints()
@@ -4586,29 +4753,22 @@ initFrame:SetScript("OnEvent", function(self, event)
         -- Register per-type callbacks instead of AllTypes to avoid firing on every unit/currency tooltip in the game (major CPU savings).
         local _isSecret = issecretvalue  -- cache global once
 
-        -- The spell/item/icon ID lines can be gated behind a held modifier (the "Use Modifier"
-        -- cog: none | shift | control | alt, default none). "none" shows them whenever Show
-        -- Spell ID is on (the original behavior); the others only surface the lines while that key is held.
-        local function IsSpellIDModifierHeld()
-            local mod = (EllesmereUIDB and EllesmereUIDB.spellIDModifier) or "none"
+        -- The spell/item/icon ID, Max Stack and Item Level lines can each be gated behind a held
+        -- modifier (their "Use Modifier" cog, saved under `key`: none | shift | control | alt,
+        -- default none). "none" shows the lines whenever their toggle is on; the others only
+        -- surface them while that key is held.
+        local function ModifierHeld(key)
+            local mod = (EllesmereUIDB and EllesmereUIDB[key]) or "none"
             if mod == "none" then return true end
             if mod == "control" then return IsControlKeyDown() end
             if mod == "alt" then return IsAltKeyDown() end
             return IsShiftKeyDown()
         end
 
-        -- The Max Item Stack lines can be gated behind a held modifier (the "Use Modifier" cog:
-        -- none | shift | control | alt, default none). "none" shows them whenever Show Max Stack
-        -- for items is on (the original behavior); the others only surface the lines while that key is held.
-        local function IsItemStackModifierHeld()
-            local mod = (EllesmereUIDB and EllesmereUIDB.itemStackModifier) or "none"
-            if mod == "none" then return true end
-            if mod == "control" then return IsControlKeyDown() end
-            if mod == "alt" then return IsAltKeyDown() end
-            return IsShiftKeyDown()
-        end
-
-        -- Shared dedup check: only scan last 5 lines (we add at most 3)
+        -- Shared dedup check: only scan last 5 lines (we add at most 3). A secret
+        -- line (restricted combat: a charge spell's charges or recharge line) is
+        -- skipped, never searched: our own lines are plain text, so it is never
+        -- one of them. Bailing on it hid the IDs on every charge spell there.
         local function hasDupLine(tooltip, name, tag)
             local n = tooltip:NumLines()
             local start = n - 4
@@ -4617,9 +4777,8 @@ initFrame:SetScript("OnEvent", function(self, event)
                 local fs = _G[name .. "TextLeft" .. i]
                 if fs then
                     local txt = fs:GetText()
-                    if txt then
-                        if _isSecret and _isSecret(txt) then return true end
-                        if txt:find(tag) then return true end
+                    if not (_isSecret and _isSecret(txt)) and txt and txt:find(tag) then
+                        return true
                     end
                 end
             end
@@ -4630,12 +4789,27 @@ initFrame:SetScript("OnEvent", function(self, event)
         -- there -- under aura restrictions the tooltip's id is a SECRET value -- but the
         -- engine-side tooltipShowAuraSpellIDs CVar (68824+) formats the ID itself and works under
         -- full secrecy, including the forbidden container tooltips. The CVar is session-only, so
-        -- it re-asserts every login and on toggle edits. Modifier-gated configs skip it: the engine renders always-on, which would override the user's hold-a-modifier preference (their combat aura IDs stay unavailable -- inherent trade).
+        -- it re-asserts every login and on toggle edits. Modifier-gated configs hold it on
+        -- only while the key is down (synced from the key watcher below, which listens only
+        -- while Spell ID is on with a modifier: every setting edit and zone-in comes here).
+        local spellIDKeyWatcher -- built below
         function EllesmereUI.SyncAuraSpellIDCVar()
-            local db = EllesmereUIDB
             local on = EllesmereUI.SpellIDOn()
-                and (db.spellIDModifier or "none") == "none"
-            pcall(EllesmereUI.SetCVar, "tooltipShowAuraSpellIDs", on and "1" or "0")
+            if spellIDKeyWatcher then
+                local mod = (EllesmereUIDB and EllesmereUIDB.spellIDModifier) or "none"
+                local watch = on and mod ~= "none" or false
+                if watch ~= spellIDKeyWatcher._on then
+                    spellIDKeyWatcher._on = watch
+                    if watch then
+                        spellIDKeyWatcher:RegisterEvent("MODIFIER_STATE_CHANGED")
+                    else
+                        spellIDKeyWatcher:UnregisterEvent("MODIFIER_STATE_CHANGED")
+                    end
+                end
+            end
+            local want = (on and ModifierHeld("spellIDModifier")) and "1" or "0"
+            if GetCVar("tooltipShowAuraSpellIDs") == want then return end
+            pcall(EllesmereUI.SetCVar, "tooltipShowAuraSpellIDs", want)
         end
         do
             -- PLAYER_ENTERING_WORLD, not PLAYER_LOGIN: the engine settles its
@@ -4685,16 +4859,12 @@ initFrame:SetScript("OnEvent", function(self, event)
 
         local function SpellIDTooltipHook(tooltip, data)
             if not EllesmereUI.SpellIDOn() then return end
-            if not IsSpellIDModifierHeld() then return end
+            if not ModifierHeld("spellIDModifier") then return end
             if not data or not data.id then return end
             if _isSecret and _isSecret(data.id) then return end
-            -- 12.1 no-modifier configs render aura IDs engine-side via the tooltipShowAuraSpellIDs
-            -- CVar (see SyncAuraSpellIDCVar); adding the Lua line too would show the ID twice on aura tooltips.
-            if Enum.TooltipDataType
-                and data.type == Enum.TooltipDataType.UnitAura
-                and (EllesmereUIDB.spellIDModifier or "none") == "none" then
-                return
-            end
+            -- Aura IDs are rendered engine-side by the tooltipShowAuraSpellIDs CVar (see
+            -- SyncAuraSpellIDCVar), which also reaches the forbidden aura-container tooltips.
+            if Enum.TooltipDataType and data.type == Enum.TooltipDataType.UnitAura then return end
             if not tooltip or not tooltip.GetName then return end
             local ok, name = pcall(tooltip.GetName, tooltip)
             if not ok or not name then return end
@@ -4711,7 +4881,7 @@ initFrame:SetScript("OnEvent", function(self, event)
 
         local function ItemIDTooltipHook(tooltip, data)
             if not EllesmereUI.SpellIDOn() then return end
-            if not IsSpellIDModifierHeld() then return end
+            if not ModifierHeld("spellIDModifier") then return end
             if not data or not data.id then return end
             if _isSecret and _isSecret(data.id) then return end
             if not tooltip or not tooltip.GetName then return end
@@ -4738,7 +4908,7 @@ initFrame:SetScript("OnEvent", function(self, event)
 
         local function ItemIdMaxStackHook(tooltip, data)
             if not (EllesmereUIDB and EllesmereUIDB.showItemMaxStacks) then return end
-            if not IsItemStackModifierHeld() then return end
+            if not ModifierHeld("itemStackModifier") then return end
             if not data or not data.id then return end
             if _isSecret and _isSecret(data.id) then return end
             if not tooltip or not tooltip.GetName then return end
@@ -4760,7 +4930,7 @@ initFrame:SetScript("OnEvent", function(self, event)
         -- to (honoring conditionals) is exposed as the FIRST tooltip line's tooltipID, read from the tooltip data.
         local function MacroSpellIDTooltipHook(tooltip, _data)
             if not EllesmereUI.SpellIDOn() then return end
-            if not IsSpellIDModifierHeld() then return end
+            if not ModifierHeld("spellIDModifier") then return end
             if not tooltip or not tooltip.GetName or not tooltip.GetTooltipData then return end
             local ok, info = pcall(tooltip.GetTooltipData, tooltip)
             if not ok or type(info) ~= "table" or not info.lines then return end
@@ -4792,26 +4962,155 @@ initFrame:SetScript("OnEvent", function(self, event)
         end
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, ItemIdMaxStackHook)
 
-        -- Live toggle: when a selected modifier is pressed/released while a tooltip is hovered,
-        -- re-process the shown GameTooltip so the ID and Max Stack lines appear/disappear without
-        -- re-hovering. RefreshData re-runs the post-calls above (which then add or skip their
-        -- lines per their own modifier checks). Only fires when a feature is on and its chosen modifier actually changed.
+        if EllesmereUI.IS_FOREVER then
+            -- Item Level on weapon and armor tooltips, WoW Forever only: its tooltips carry no
+            -- item level line, where retail's carry one natively. Independent of the tooltip
+            -- reskin, like the ID lines above (Tooltips & Menus > Show Item Level for Items, off
+            -- unless true; its cog holds the tooltipItemLevelItems* options below). Registered on
+            -- first enable only (ActivateItemLevelTooltip): a post call cannot be removed, so the
+            -- hook returns at once after a toggle back off.
+            local _ITEM_CLASS = Enum.ItemClass
+            -- Equipped slots an item of each equip location replaces; nil = no comparison.
+            local _ILVL_SLOTS = {
+                INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 3 },
+                INVTYPE_CHEST = { 5 }, INVTYPE_ROBE = { 5 }, INVTYPE_WAIST = { 6 },
+                INVTYPE_LEGS = { 7 }, INVTYPE_FEET = { 8 }, INVTYPE_WRIST = { 9 },
+                INVTYPE_HAND = { 10 }, INVTYPE_FINGER = { 11, 12 }, INVTYPE_TRINKET = { 13, 14 },
+                INVTYPE_CLOAK = { 15 }, INVTYPE_WEAPON = { 16, 17 }, INVTYPE_2HWEAPON = { 16 },
+                INVTYPE_WEAPONMAINHAND = { 16 }, INVTYPE_WEAPONOFFHAND = { 17 },
+                INVTYPE_SHIELD = { 17 }, INVTYPE_HOLDABLE = { 17 },
+            }
+            -- Ranged items: the ranged slot where the client has one, else the main hand.
+            local _rangedSlots
+            local function RangedSlots()
+                if not _rangedSlots then
+                    local okSlot, slot = pcall(GetInventorySlotInfo, "RangedSlot")
+                    _rangedSlots = { (okSlot and type(slot) == "number") and slot or 16 }
+                end
+                return _rangedSlots
+            end
+
+            -- The lowest item level among the equipped items in the slots this one replaces
+            -- (nil: none equipped, or the hovered item is one of them).
+            local function EquippedItemLevel(equipLoc, link)
+                local slots = _ILVL_SLOTS[equipLoc]
+                if not slots and (equipLoc == "INVTYPE_RANGED" or equipLoc == "INVTYPE_RANGEDRIGHT"
+                    or equipLoc == "INVTYPE_THROWN" or equipLoc == "INVTYPE_RELIC") then
+                    slots = RangedSlots()
+                end
+                if not slots then return nil end
+                local lowest
+                for i = 1, #slots do
+                    local eqLink = GetInventoryItemLink("player", slots[i])
+                    -- A one-hander replaces an off-hand weapon, never a shield or held item.
+                    if eqLink and slots[i] == 17 and equipLoc == "INVTYPE_WEAPON"
+                        and select(6, C_Item.GetItemInfoInstant(eqLink)) ~= _ITEM_CLASS.Weapon then
+                        eqLink = nil
+                    end
+                    if eqLink then
+                        if link and eqLink == link then return nil end
+                        local eq = C_Item.GetDetailedItemLevelInfo(eqLink)
+                        if eq and eq > 0 and (not lowest or eq < lowest) then lowest = eq end
+                    end
+                end
+                return lowest
+            end
+
+            local function ItemLevelTooltipHook(tooltip, data)
+                local db = EllesmereUIDB
+                if not (db and db.tooltipItemLevelItems) then return end
+                if not ModifierHeld("tooltipItemLevelItemsModifier") then return end
+                if not data or not data.id then return end
+                if _isSecret and _isSecret(data.id) then return end
+                if not tooltip or not tooltip.GetName then return end
+                local ok, name = pcall(tooltip.GetName, tooltip)
+                if not ok or not name then return end
+                if name == "ItemSocketingDescription" then return end
+                local _, _, _, equipLoc, _, classID = C_Item.GetItemInfoInstant(data.id)
+                if not _ITEM_CLASS or not classID then return end
+                local gear = classID == _ITEM_CLASS.Weapon or classID == _ITEM_CLASS.Armor
+                if not gear and not (db.tooltipItemLevelItemsBags
+                    and (classID == _ITEM_CLASS.Container or classID == _ITEM_CLASS.Quiver)) then
+                    return
+                end
+                local link = data.hyperlink
+                local ilvl = C_Item.GetDetailedItemLevelInfo(link or data.id)
+                if not ilvl or ilvl <= 0 then return end
+                local text = string.format(ITEM_LEVEL or "Item Level %d", ilvl)
+                for i = 1, tooltip:NumLines() do
+                    local fs = _G[name .. "TextLeft" .. i]
+                    local txt = fs and fs:GetText()
+                    if txt and not (_isSecret and _isSecret(txt)) and txt:sub(1, #text) == text then return end
+                end
+                -- Difference with the equipped item, on the hovered item's own tooltip only
+                -- (the comparison tooltips show the equipped item itself).
+                local suffix = ""
+                if gear and db.tooltipItemLevelItemsCompare and not name:find("^ShoppingTooltip") then
+                    local eq = EquippedItemLevel(equipLoc, link)
+                    local diff = eq and (ilvl - eq)
+                    if diff and diff ~= 0 then
+                        suffix = string.format(diff > 0 and "  |cff20ff20(+%d)|r" or "  |cffff2020(%d)|r", diff)
+                    end
+                end
+                local r, g, b
+                local colorMode = db.tooltipItemLevelItemsColor or "gold"
+                if colorMode == "white" then
+                    r, g, b = 1, 1, 1
+                elseif colorMode == "quality" and C_Item.GetItemQualityByID and C_Item.GetItemQualityColor then
+                    local q = C_Item.GetItemQualityByID(link or data.id)
+                    if q then r, g, b = C_Item.GetItemQualityColor(q) end
+                end
+                if not r then
+                    local c = NORMAL_FONT_COLOR
+                    r, g, b = c and c.r or 1, c and c.g or 0.82, c and c.b or 0
+                end
+                -- Next to Name: the right column of the name line, which item tooltips leave
+                -- empty; the line goes to the bottom when something else already uses it.
+                if db.tooltipItemLevelItemsPosition == "name" then
+                    local right = _G[name .. "TextRight1"]
+                    if right then
+                        local short = string.format("%s %d", ITEM_LEVEL_ABBR or "iLvl", ilvl) .. suffix
+                        local cur = right:IsShown() and right:GetText() or nil
+                        if cur and _isSecret and _isSecret(cur) then cur = "?" end
+                        if not cur or cur == "" or cur == short then
+                            right:SetText(short)
+                            right:SetTextColor(r, g, b)
+                            right:Show()
+                            tooltip:Show()
+                            return
+                        end
+                    end
+                end
+                tooltip:AddLine(text .. suffix, r, g, b)
+                tooltip:Show()
+            end
+
+            local _ilvlHooked = false
+            function EllesmereUI.ActivateItemLevelTooltip()
+                if _ilvlHooked then return end
+                if not (EllesmereUIDB and EllesmereUIDB.tooltipItemLevelItems) then return end
+                if not (C_Item.GetDetailedItemLevelInfo and C_Item.GetItemInfoInstant) then return end
+                _ilvlHooked = true
+                TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, ItemLevelTooltipHook)
+            end
+            EllesmereUI.ActivateItemLevelTooltip()
+        end
+
+        -- Spell ID on Tooltip with a modifier: a press or release of that key sets the engine's
+        -- aura ID CVar (SyncAuraSpellIDCVar), and the aura tooltips show or drop the line on
+        -- their own update. Never refresh GameTooltip from here: RefreshData is no secure
+        -- delegate, so from our code it rebuilds the tooltip under our taint (Blizzard's
+        -- TooltipDataHandler; the SetX accessors are the delegates). Other tooltip lines
+        -- follow the key at the next hover.
         local function KeyMatchesModifier(key, mod)
             return (mod == "shift"   and (key == "LSHIFT" or key == "RSHIFT"))
                 or (mod == "control" and (key == "LCTRL"  or key == "RCTRL"))
                 or (mod == "alt"     and (key == "LALT"   or key == "RALT"))
         end
-        local modWatcher = CreateFrame("Frame")
-        modWatcher:RegisterEvent("MODIFIER_STATE_CHANGED")
-        modWatcher:SetScript("OnEvent", function(_, key)
-            local db = EllesmereUIDB
-            if not db then return end
-            local relevant =
-                (EllesmereUI.SpellIDOn() and KeyMatchesModifier(key, db.spellIDModifier or "none"))
-                or (db.showItemMaxStacks and KeyMatchesModifier(key, db.itemStackModifier or "none"))
-            if not relevant then return end
-            if GameTooltip and GameTooltip:IsShown() and GameTooltip.RefreshData then
-                GameTooltip:RefreshData()
+        spellIDKeyWatcher = CreateFrame("Frame")
+        spellIDKeyWatcher:SetScript("OnEvent", function(_, _, key)
+            if KeyMatchesModifier(key, (EllesmereUIDB and EllesmereUIDB.spellIDModifier) or "none") then
+                EllesmereUI.SyncAuraSpellIDCVar()
             end
         end)
     end

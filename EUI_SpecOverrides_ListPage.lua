@@ -48,6 +48,7 @@ local function TitleCase(s)
 end
 
 local function BuildListRow(parent, y, entry)
+    if EllesmereUI._prebuilding then return nil, 38 end -- rows hold no searchable settings
     -- Options page pool (EllesmereUI_FramePool.lua): on a pool host these rows
     -- are reset and dressed again by the next build (the list builders below).
     local CreateFrame = EllesmereUI._Pool.CreateFrame
@@ -64,8 +65,10 @@ local function BuildListRow(parent, y, entry)
     crumb:SetPoint("LEFT", name, "RIGHT", 10, 0)
     -- Built from the entry's fields when it has a page, so a renamed module or
     -- tab label (or a client language switch) shows current names, not the
-    -- baked crumb.
-    local crumbText = entry.page and BuildEntryCrumb(entry.module, entry.element, entry.page, entry.section)
+    -- baked crumb. An entry whose row is on another page (EUI_NS.EntryPage) shows
+    -- that page, and no section: its own is not one of that page's.
+    local rowPage, moved = EUI_NS.EntryPage(entry.module, entry.page, entry.section, entry.slotLabel or entry.label)
+    local crumbText = entry.page and BuildEntryCrumb(entry.module, entry.element, rowPage, not moved and entry.section or nil)
         or entry.crumb
     crumb:SetText(crumbText and TitleCase(crumbText) or "")
 
@@ -92,16 +95,14 @@ local function BuildListRow(parent, y, entry)
             end
         end
     end
-    -- A conditional entry whose fkey a SPEC override also owns never applies at
-    -- runtime: Cond.WriteValues skips spec-owned fkeys outside an editing session
-    -- (the forSession gate), so the value shows while the session is open and is
-    -- dropped the moment it closes. The row otherwise reads as live while doing
-    -- nothing, which is the whole reason this is hard to diagnose -- name the
-    -- owner instead of leaving the eviction silent.
+    -- A conditional entry whose fkey a spec override of the CURRENT spec also
+    -- holds does not apply while that spec is played: the spec wins it
+    -- (Cond.SpecWins). On specs outside that override it applies. Name the
+    -- owner instead of leaving the row reading as live while it does nothing.
     if isCondEntry then
         local ownerEntry
         for fkey in pairs(entry.values and entry.values.default or {}) do
-            ownerEntry = EntryOwning(fkey)
+            if Cond.SpecHoldsNow(fkey) then ownerEntry = EntryOwning(fkey) end
             if ownerEntry then break end
         end
         if ownerEntry then
@@ -114,7 +115,7 @@ local function BuildListRow(parent, y, entry)
             hit:EnableMouse(true)
             hit:SetScript("OnEnter", function(self)
                 EllesmereUI.ShowWidgetTooltip(self,
-                    L("A spec override owns this setting, so this conditional value never applies outside an editing session. Remove the spec override to let it through."))
+                    L("Your current spec's override holds this setting, so this conditional value does not apply while you play this spec. It applies on specs outside that override."))
             end)
             hit:SetScript("OnLeave", function()
                 EllesmereUI.HideWidgetTooltip()
@@ -158,8 +159,8 @@ local function BuildListRow(parent, y, entry)
         end
         if mod and EllesmereUI:GetModuleTitle(mod) then
             EllesmereUI:SelectModule(mod)
-            if entry.page and EllesmereUI.SelectPage then
-                EllesmereUI:SelectPage(entry.page)
+            if rowPage and EllesmereUI.SelectPage then
+                EllesmereUI:SelectPage(rowPage)
             end
         end
     end)
@@ -172,6 +173,7 @@ end
 -- spec to the shared default. Removal is the only possible action -- no editing
 -- session can reach them.
 local function BuildStrandedRow(parent, y, entry, specID)
+    if EllesmereUI._prebuilding then return nil, 38 end -- rows hold no searchable settings
     local CreateFrame = EllesmereUI._Pool.CreateFrame
     local CONTENT_PAD = EllesmereUI.CONTENT_PAD or 40
     local row = CreateFrame("Frame", nil, parent)
@@ -345,6 +347,7 @@ end
 --- popup). opts: crumb, title, message ('%s' = group name), removeFn. Defaults
 --- describe the unlock-layout fork.
 local function BuildUnlockLayoutRow(parent, y, g, opts)
+    if EllesmereUI._prebuilding then return nil, 38 end -- rows hold no searchable settings
     opts = opts or {}
     local crumbText = opts.crumb or "Custom Unlock Mode"
     local titleText = opts.title or "Delete Custom Unlock Mode"

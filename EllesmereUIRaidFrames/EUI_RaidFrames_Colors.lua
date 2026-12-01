@@ -28,7 +28,7 @@ local UnitGetTotalHealAbsorbs = UnitGetTotalHealAbsorbs
 local InCombatLockdown      = InCombatLockdown
 local issecretvalue         = issecretvalue
 
-local AbbreviateNumbers, ApplyFont, defaults = I.AbbreviateNumbers, I.ApplyFont, I.defaults
+local ApplyFont, defaults = I.ApplyFont, I.defaults
 local DISPEL_COLORS, GetFFD, PixelSnap = I.DISPEL_COLORS, I.GetFFD, I.PixelSnap
 local unitToButton = I.unitToButton
 
@@ -67,41 +67,99 @@ end
 
 -- Custom Dynamic Colors: the Classic path with user-chosen stops. Live frames feed a C_CurveUtil
 -- curve to UnitHealthPercent (secret-value safe); cached, rebuilt only when one of the three
--- colors changes. do-block keeps the cache state off the main-chunk local budget.
+-- colors or one of the two thresholds changes. do-block keeps the cache state off the
+-- main-chunk local budget.
 do
     local DEF100 = { r = 0, g = 1, b = 0 }
     local DEF50  = { r = 0xEC/255, g = 0xEC/255, b = 0x32/255 }
     local DEF0   = { r = 0xE3/255, g = 0x30/255, b = 0x30/255 }
     local dynCurve
-    local r0, g0, b0, r50, g50, b50, r100, g100, b100
+    local r0, g0, b0, r50, g50, b50, r100, g100, b100, lowSaved, highSaved
+
+    -- Low / High thresholds (percent): at or below Low the 0% color holds, at or above High
+    -- the 100% color holds. Clamped to their slider ranges so the stops stay in order.
+    local function Thresholds(s)
+        return Clamp(s.dynamicLow or 0, 0, 20) / 100, Clamp(s.dynamicHigh or 100, 80, 100) / 100
+    end
+
     function ns.GetCustomDynamicCurve(s)
         s = s or db.profile
         local c0   = s.dynamicColor0   or DEF0
         local c50  = s.dynamicColor50  or DEF50
         local c100 = s.dynamicColor100 or DEF100
+        -- Every unit asks on every health paint: the saved thresholds are compared
+        -- as they stand, and clamped only when the curve is built.
+        local low, high = s.dynamicLow, s.dynamicHigh
         if not (dynCurve
             and r0   == c0.r   and g0   == c0.g   and b0   == c0.b
             and r50  == c50.r  and g50  == c50.g  and b50  == c50.b
-            and r100 == c100.r and g100 == c100.g and b100 == c100.b) then
+            and r100 == c100.r and g100 == c100.g and b100 == c100.b
+            and lowSaved == low and highSaved == high) then
+            local lo, hi = Thresholds(s)
             dynCurve = C_CurveUtil.CreateColorCurve()
             dynCurve:SetType(Enum.LuaCurveType.Linear)
-            dynCurve:AddPoint(0,   CreateColor(c0.r,   c0.g,   c0.b,   1))
-            dynCurve:AddPoint(0.5, CreateColor(c50.r,  c50.g,  c50.b,  1))
-            dynCurve:AddPoint(1,   CreateColor(c100.r, c100.g, c100.b, 1))
+            dynCurve:AddPoint(0, CreateColor(c0.r, c0.g, c0.b, 1))
+            if lo > 0 then dynCurve:AddPoint(lo, CreateColor(c0.r, c0.g, c0.b, 1)) end
+            dynCurve:AddPoint(0.5, CreateColor(c50.r, c50.g, c50.b, 1))
+            if hi < 1 then dynCurve:AddPoint(hi, CreateColor(c100.r, c100.g, c100.b, 1)) end
+            dynCurve:AddPoint(1, CreateColor(c100.r, c100.g, c100.b, 1))
             r0, g0, b0       = c0.r, c0.g, c0.b
             r50, g50, b50    = c50.r, c50.g, c50.b
             r100, g100, b100 = c100.r, c100.g, c100.b
+            lowSaved, highSaved = low, high
         end
         return dynCurve
     end
 
     -- Clean-number interpolation matching the curve, for previews where the
-    -- percent is a known fake (0-1): linear 0/50 below half, 50/100 above.
+    -- percent is a known fake (0-1): flat past the Low / High thresholds, linear between.
     function ns.ResolveDynamicColor(s, pct01)
         s = s or db.profile
         local c0   = s.dynamicColor0   or DEF0
         local c50  = s.dynamicColor50  or DEF50
         local c100 = s.dynamicColor100 or DEF100
+        local lo, hi = Thresholds(s)
+        if pct01 >= hi then return c100.r, c100.g, c100.b end
+        if pct01 <= lo then return c0.r, c0.g, c0.b end
+        if pct01 >= 0.5 then
+            local t = (pct01 - 0.5) / (hi - 0.5)
+            return c50.r + (c100.r - c50.r) * t,
+                   c50.g + (c100.g - c50.g) * t,
+                   c50.b + (c100.b - c50.b) * t
+        end
+        local t = (pct01 - lo) / (0.5 - lo)
+        return c0.r + (c50.r - c0.r) * t,
+               c0.g + (c50.g - c0.g) * t,
+               c0.b + (c50.b - c0.b) * t
+    end
+
+    -- The plain three-stop gradient of the frames that keep stops of their own (the pet
+    -- frames, the party target frames): no thresholds. cache: a table the caller keeps,
+    -- so each kind of frame has its own curve and differently colored kinds never
+    -- rebuild each other's; built again only when a stop changed. A missing stop takes
+    -- its default.
+    function ns.RF_StopsCurve(cache, c0, c50, c100)
+        c0, c50, c100 = c0 or DEF0, c50 or DEF50, c100 or DEF100
+        if not (cache.curve
+            and cache[1] == c0.r   and cache[2] == c0.g   and cache[3] == c0.b
+            and cache[4] == c50.r  and cache[5] == c50.g  and cache[6] == c50.b
+            and cache[7] == c100.r and cache[8] == c100.g and cache[9] == c100.b) then
+            local curve = C_CurveUtil.CreateColorCurve()
+            curve:SetType(Enum.LuaCurveType.Linear)
+            curve:AddPoint(0, CreateColor(c0.r, c0.g, c0.b, 1))
+            curve:AddPoint(0.5, CreateColor(c50.r, c50.g, c50.b, 1))
+            curve:AddPoint(1, CreateColor(c100.r, c100.g, c100.b, 1))
+            cache.curve = curve
+            cache[1], cache[2], cache[3] = c0.r, c0.g, c0.b
+            cache[4], cache[5], cache[6] = c50.r, c50.g, c50.b
+            cache[7], cache[8], cache[9] = c100.r, c100.g, c100.b
+        end
+        return cache.curve
+    end
+
+    -- Its clean-number twin for the previews (pct01: a made-up 0-1 health).
+    function ns.RF_StopsColorAt(c0, c50, c100, pct01)
+        c0, c50, c100 = c0 or DEF0, c50 or DEF50, c100 or DEF100
         if pct01 >= 0.5 then
             local t = (pct01 - 0.5) * 2
             return c50.r + (c100.r - c50.r) * t,
@@ -113,6 +171,12 @@ do
                c0.g + (c50.g - c0.g) * t,
                c0.b + (c50.b - c0.b) * t
     end
+end
+
+-- The Classic curve's clean-number twin for the previews (pct01: a made-up 0-1 health).
+function ns.RF_ClassicColorAt(pct01)
+    if pct01 >= 0.5 then return 1 - (pct01 - 0.5) * 2, 1, 0 end
+    return 1, pct01 * 2, 0
 end
 
 -- Class Color Reactive: the Custom Dynamic gradient whose 100% stop is the
@@ -187,7 +251,7 @@ do
 end
 
 -- Textured Background (Health Bar Fill cog; off by default): the bar texture on the
--- bar backgrounds, tinted by the colour each is painted. A tinted background's own
+-- bar backgrounds, tinted by the color each is painted. A tinted background's own
 -- SetColorTexture tints the texture, so every existing paint keeps it: paint these
 -- backgrounds only through SetColorTexture. The health background follows the fill
 -- edge, so there the texture is a fixed full-size layer on the health bar, shown
@@ -215,7 +279,7 @@ do
         return (s.healthBarOpacity or 100) >= 100
     end
     -- A background that never moves: swapped to the texture at path, tinted by its
-    -- paints (vertical: turned with a vertical bar); nil puts the flat colour back at
+    -- paints (vertical: turned with a vertical bar); nil puts the flat color back at
     -- the next paint.
     function ns.RF_TexBgTint(bg, path, vertical)
         if path then
@@ -260,7 +324,7 @@ do
             bg._rfTexBgLayer:Hide()
         end
     end
-    -- Buttons with a health layer, re-checked by every colour push before
+    -- Buttons with a health layer, re-checked by every color push before
     -- ERF:UpdateAllFrames repaints (a Dark Mode Fill edit can cross 100 with no
     -- reload). Nil until the option is first on.
     local watched
@@ -306,6 +370,36 @@ end
 -- fetched live at each use so settings changes show on the next refresh. Opacity honored here
 -- (RF + UF); only Resource Bars keep their own alpha.
 
+-- The status color's Gradient on a dead (offline false) or offline member's bar
+-- (statusDeadGradientEnabled / Dir / Color, statusOfflineGradient..., off by
+-- default): on, its direction and end color. Not under Textured Background,
+-- whose health layer takes the status color as a tint of its own. The state
+-- tests (UnitIsConnected, UnitIsDeadOrGhost) and the status colors are plain.
+function ns.RF_StatusGradient(s, offline)
+    if s.textureBg then return false end
+    if offline then
+        if s.statusOfflineGradientEnabled then
+            return true, s.statusOfflineGradientDir, s.statusOfflineGradientColor
+        end
+    elseif s.statusDeadGradientEnabled then
+        return true, s.statusDeadGradientDir, s.statusDeadGradientColor
+    end
+    return false
+end
+
+-- The status color over the whole bar (bg): the Gradient from the status color
+-- c to the Gradient color gCol, or the flat color; both through Gradient.Solid,
+-- so a Gradient's tint never stays under a flat color. The live bars and the
+-- options preview share it.
+function ns.RF_PaintStatusBg(bg, c, gOn, gDir, gCol)
+    if gOn then
+        ns.EllesmereUI.Gradient.Solid(bg, gDir or "HORIZONTAL", c.r, c.g, c.b, 1,
+            gCol and gCol.r or 0.20, gCol and gCol.g or 0.20, gCol and gCol.b or 0.80, 1)
+    else
+        ns.EllesmereUI.Gradient.Solid(bg, nil, c.r, c.g, c.b, 1)
+    end
+end
+
 -- Paints the health-bar background (and dims the fill) for life/connection state. Dead/offline:
 -- bg covers the FULL bar (tint reads even at full last-known health), fill dims. Alive: bg covers
 -- only the missing-health portion so it never bleeds behind the fill during the OOR fade.
@@ -337,16 +431,21 @@ function ns._ApplyHealthBg(d, health, s, unit, connected, deadOrGhost)
             or (s.statusColorDead or { r = 0x24/255, g = 0x17/255, b = 0x17/255 })
         local st = (not connected) and 3 or 2
         -- Under Inverted Fill a corpse paints a full missing-health bar (UpdateButton):
-        -- its own state, so that fill is hidden and the status colour shows undimmed.
+        -- its own state, so that fill is hidden and the status color shows undimmed.
         local hideFill = deadOrGhost and health and health._euiInv
         if hideFill then st = st + 2 end
-        if d._bgSt ~= st or d._bgR ~= c.r or d._bgG ~= c.g or d._bgB ~= c.b then
+        -- The status color's Gradient joins the stamps (the same fields the alive
+        -- path stamps its own Gradient in: a state change repaints either way).
+        local gOn, gDir, gCol = ns.RF_StatusGradient(s, not connected)
+        if d._bgSt ~= st or d._bgR ~= c.r or d._bgG ~= c.g or d._bgB ~= c.b
+            or d._bgGE ~= gOn or d._bgGD ~= gDir or d._bgGC ~= gCol then
             d._bgSt, d._bgR, d._bgG, d._bgB = st, c.r, c.g, c.b
+            d._bgGE, d._bgGD, d._bgGC = gOn, gDir, gCol
             d._bgTex, d._bgA = nil, nil
             d._hcR = nil
             if bg then
                 bg:ClearAllPoints(); bg:SetAllPoints(health)
-                bg:SetColorTexture(c.r, c.g, c.b, 1)
+                ns.RF_PaintStatusBg(bg, c, gOn, gDir, gCol)
             end
             if health then
                 if hideFill then health:SetStatusBarColor(0.3, 0.3, 0.3, 0)
@@ -401,9 +500,49 @@ function ns._ApplyHealthBg(d, health, s, unit, connected, deadOrGhost)
         -- refresh clobbers the class-colored bg.
         br, bgr, bb, ba = ns.GetBgColor(unit, s)
     end
-    if d._bgR ~= br or d._bgG ~= bgr or d._bgB ~= bb or d._bgA ~= ba then
+    -- The background Gradient (bgGradientEnabled / Dir / Color, off by default):
+    -- not in Dark Mode, and not under Textured Background, whose health layer
+    -- takes the color as a tint of its own (ns.RF_TexBgLayer).
+    local gOn = (s.bgGradientEnabled and s.healthColorMode ~= "dark" and not s.textureBg) and true or false
+    local gDir, gCol = gOn and s.bgGradientDir or nil, gOn and s.bgGradientColor or nil
+    -- Its End mode (bgGradientEndMode, unset = the picked end color; the proxies
+    -- read it false then): the occupant's class color, resolved here and stamped,
+    -- so a new occupant or a class palette push repaints as the Start's class
+    -- color does. Read only while the Gradient is on.
+    local gEM = gOn and s.bgGradientEndMode
+    local ger, geg, geb
+    if gEM then
+        ger, geg, geb = EllesmereUI.GradientEndColor(gEM, ns.RF_EndClassToken(d, unit), false,
+            gCol and gCol.r or 0.20, gCol and gCol.g or 0.20, gCol and gCol.b or 0.80)
+    end
+    if d._bgR ~= br or d._bgG ~= bgr or d._bgB ~= bb or d._bgA ~= ba
+        or d._bgGE ~= gOn or d._bgGD ~= gDir or d._bgGC ~= gCol
+        or (gOn and (gEM or d._bgER) and (d._bgER ~= ger or d._bgEG ~= geg or d._bgEB ~= geb)) then
         d._bgR, d._bgG, d._bgB, d._bgA = br, bgr, bb, ba
-        bg:SetColorTexture(br, bgr, bb, ba)
+        d._bgGE, d._bgGD, d._bgGC = gOn, gDir, gCol
+        d._bgER, d._bgEG, d._bgEB = ger, geg, geb
+        if gOn then
+            ns.EllesmereUI.Gradient.Solid(bg, gDir or "HORIZONTAL", br, bgr, bb, ba,
+                ger or (gCol and gCol.r or 0.20), geg or (gCol and gCol.g or 0.20),
+                geb or (gCol and gCol.b or 0.80), ba)
+        else
+            ns.EllesmereUI.Gradient.Solid(bg, nil, br, bgr, bb, ba)
+        end
+    end
+end
+
+-- The options preview's background: the same Gradient rule as the live one.
+-- tok: the sample member's class token (false: none), for the End mode.
+function ns.RF_PaintPreviewBg(bg, s, r, g, b, a, tok)
+    local EllesmereUI = ns.EllesmereUI
+    if s.bgGradientEnabled and s.healthColorMode ~= "dark" and not s.textureBg then
+        local gc = s.bgGradientColor
+        local er, eg, eb = gc and gc.r or 0.20, gc and gc.g or 0.20, gc and gc.b or 0.80
+        local em = s.bgGradientEndMode
+        if em then er, eg, eb = EllesmereUI.GradientEndColor(em, tok or false, false, er, eg, eb) end
+        EllesmereUI.Gradient.Solid(bg, s.bgGradientDir or "HORIZONTAL", r, g, b, a, er, eg, eb, a)
+    else
+        EllesmereUI.Gradient.Solid(bg, nil, r, g, b, a)
     end
 end
 
@@ -453,6 +592,51 @@ local function GetHealthColor(unit, s)
         end
         return 0.5, 0.5, 0.5
     end
+end
+
+-- The health fill in the Class and Custom color modes: the Gradient
+-- (healthGradientEnabled / Dir / Color, off by default; the start is the fill
+-- color, the end the Gradient color, both at the bar's opacity) or the flat
+-- color. The other modes paint from curves the game may keep secret, which a
+-- gradient cannot take. Callers paint only when their color changed.
+-- The Gradient's End mode (healthGradientEndMode, unset = the picked end color)
+-- follows the class of d / unit (a live button) or of tok (a preview's sample
+-- member; false: none); they are read only while an End mode is set.
+local function RF_SetBarColor(tex, r, g, b, a) tex:GetParent():SetStatusBarColor(r, g, b, a) end
+function ns.RF_PaintHealthFill(health, s, mode, r, g, b, a, d, unit, tok)
+    if s.healthGradientEnabled and (mode == "class" or mode == "custom") then
+        local tex = health:GetStatusBarTexture()
+        if tex then
+            local c = s.healthGradientColor
+            local er, eg, eb = c and c.r or 0.20, c and c.g or 0.20, c and c.b or 0.80
+            local em = s.healthGradientEndMode
+            if em then
+                if tok == nil then tok = ns.RF_EndClassToken(d, unit) end
+                er, eg, eb = ns.EllesmereUI.GradientEndColor(em, tok, false, er, eg, eb)
+            end
+            ns.EllesmereUI.Gradient.Repaint(tex, s.healthGradientDir, r, g, b, a, er, eg, eb, a, RF_SetBarColor)
+            return
+        end
+    end
+    health:SetStatusBarColor(r, g, b, a)
+end
+
+-- The class token a Gradient's End "class" mode follows on a live button: its
+-- occupant's (d._clsTok, the identity cache the class fill keeps, cleared on
+-- every reassignment, name update and reconnect), read once and cached while
+-- plain. false when there is none or it is secret, never nil (nil would read
+-- the player's class in EllesmereUI.GradientEndColor). Called only while an End
+-- mode is set.
+function ns.RF_EndClassToken(d, unit)
+    local tok = d and d._clsTok
+    if tok then return tok end
+    if not unit then return false end
+    local _, ct = UnitClass(unit)
+    if ct and not issecretvalue(ct) then
+        if d then d._clsTok = ct end
+        return ct
+    end
+    return false
 end
 
 -- UTF-8 aware character-count cap for an in-frame display name. Shared by the
@@ -744,9 +928,9 @@ function ns.RefreshAllNames()
     for unit, btn in pairs(ns._partyUnitToButton) do refresh(unit, btn) end
 end
 
--- A preview text's colour for its colour mode: accent, class (classToken: the sample member's
+-- A preview text's color for its color mode: accent, class (classToken: the sample member's
 -- class; none, as for a pet, reads white), power (pToken: the sample member's power type) or
--- custom (custom: the colour). r, g, b: the colour without one.
+-- custom (custom: the color). r, g, b: the color without one.
 function ns.RF_PreviewTextColor(mode, custom, classToken, r, g, b, pToken)
     if mode == "accent" then
         local ar, ag, ab = EllesmereUI.ResolveActiveAccent()
@@ -847,7 +1031,7 @@ do
         local max, abr = sfind(key, ":max", 1, true) ~= nil, sfind(key, ":abr", 1, true) ~= nil
         local status = kind == "hp" and not max
         local pctKey, perKey, sample = kind .. "Pct", kind .. "Per", SCHEMA[key].sample
-        local valueType = kind == "hp" and (max and "maxHealth" or "health") or nil
+        local valueType = kind == "hp" and (max and "maxHealth" or "health") or "power"
         return function(unit, s, pv)
             local st = status and Status(unit, pv)
             if st then return st end
@@ -859,10 +1043,7 @@ do
             else
                 return sample
             end
-            if abr then
-                if valueType then return AbbreviateValue(v, valueType) end
-                return AbbreviateNumbers(v)
-            end
+            if abr then return AbbreviateValue(v, valueType) end
             return sformat("%d", v)
         end
     end
@@ -1017,14 +1198,10 @@ function ns.RF_HealthTextInto(fs, mode, pct, unit, perPct)
         fs:SetFormattedText("%.0f", pct)
     elseif mode == "number" then
         if unit then v = UnitHealth(unit, true) else v = pct * perPct end
-        if v and AbbreviateNumbers then
-            fs:SetText(AbbreviateValue(v, "health"))
-        elseif v then
-            fs:SetFormattedText("%s", v)
-        end
+        if v then fs:SetText(AbbreviateValue(v, "health")) end
     elseif mode == "numberPercent" or mode == "percentNumber" then
         if unit then v = UnitHealth(unit, true) else v = pct * perPct end
-        local numStr = (v and AbbreviateNumbers) and AbbreviateValue(v, "health") or tostring(v or 0)
+        local numStr = v and AbbreviateValue(v, "health") or "0"
         if mode == "numberPercent" then
             fs:SetFormattedText("%s | %.0f%%", numStr, pct)
         else
@@ -1033,13 +1210,7 @@ function ns.RF_HealthTextInto(fs, mode, pct, unit, perPct)
     elseif mode == "missing" then
         if unit then v = UnitHealthMissing(unit, true) else v = (100 - pct) * perPct end
         fs:SetText(C_StringUtil.TruncateWhenZero(v))
-        if fs:GetText() then
-            if v and AbbreviateNumbers then
-                fs:SetText(AbbreviateValue(v, "health"))
-            elseif v then
-                fs:SetFormattedText("%s", v)
-            end
-        end
+        if v and fs:GetText() then fs:SetText(AbbreviateValue(v, "health")) end
     else
         fs:SetText("")
         return false
@@ -1056,7 +1227,7 @@ function ns.FormatHealAbsorbInto(fs, amt, mode)
     if not fs then return end
     if not mode or mode == "none" then fs:SetText(""); return end
     fs:SetText(C_StringUtil.TruncateWhenZero(amt or 0))
-    if mode == "short" and AbbreviateNumbers and fs:GetText() then
+    if mode == "short" and fs:GetText() then
         fs:SetText(AbbreviateValue(amt or 0, "absorb"))
     end
 end
@@ -1101,6 +1272,31 @@ local function GetPowerColor(unit)
     return 0.5, 0.5, 0.5
 end
 
+-- The power fill: the Gradient (powerGradientEnabled / Dir / Color, off by
+-- default) from the power color to the Gradient color on the fill texture, or
+-- the flat power color. The power color is the power type's palette color, never
+-- secret. d: a live button's state, whose fill paints through the memoized
+-- Gradient.Paint once d._pwGrad names the texture already painted (the restyle
+-- passes clear it where they swap the fill texture); without d (the previews)
+-- it always paints.
+function ns.RF_PaintPowerFill(power, s, r, g, b, d)
+    local tex = s.powerGradientEnabled and power:GetStatusBarTexture()
+    if not tex then
+        if d then d._pwGrad = nil end
+        power:SetStatusBarColor(r, g, b, 1)
+        return
+    end
+    local G = ns.EllesmereUI.Gradient
+    local paint = G.Repaint
+    if d then
+        if d._pwGrad == tex then paint = G.Paint end
+        d._pwGrad = tex
+    end
+    local c = s.powerGradientColor
+    paint(tex, s.powerGradientDir, r, g, b, 1,
+        c and c.r or 0.20, c and c.g or 0.20, c and c.b or 0.80, 1, RF_SetBarColor)
+end
+
 -- Power type + color + bounds (+ the opt-in power-colored bg) for a button's
 -- power bar: identity-class state that only moves on UNIT_DISPLAYPOWER, an
 -- occupant change or a full paint -- Blizzard's CompactUnitFrame recolors
@@ -1113,8 +1309,12 @@ ns._RFPowerTypeEdge = function(d, unit, force)
     local pr, pg, pb = GetPowerColor(unit)
     d._pwType = pType
     d.power:SetMinMaxValues(0, 100)
-    d.power:SetStatusBarColor(pr, pg, pb, 1)
     local s = d._isParty and ns._scaledPartyProxy or (d._isExtra and ns._scaledExtraProxy) or ns._scaledProfile
+    if s.powerGradientEnabled or d._pwGrad then
+        ns.RF_PaintPowerFill(d.power, s, pr, pg, pb, d)
+    else
+        d.power:SetStatusBarColor(pr, pg, pb, 1)
+    end
     if s.powerBgPowerColored and d.powerBg then
         local f = ns.EllesmereUI.GetPowerBgDarkenFactor()
         if force or d._pwBgTintType ~= pType or d._pwBgTintF ~= f then
@@ -1123,7 +1323,7 @@ ns._RFPowerTypeEdge = function(d, unit, force)
             d._pwBgTintF = f
         end
     end
-    -- Power Text's colour is identity-class state too (its Power mode is this type's colour).
+    -- Power Text's color is identity-class state too (its Power mode is this type's color).
     if d._pwtOn then ns.RF_TextPowerColor(d, unit, s, pr, pg, pb) end
 end
 
@@ -1136,7 +1336,7 @@ end
 -- (UnitPowerPercent, which can be secret in combat: it only ever reaches a format setter).
 -- unit + pType: the live unit, blank while dead or offline like Health Text (both checks return
 -- clean booleans for group units); its amount is read only in the modes that show it and goes
--- straight through AbbreviateNumbers into the setter, never compared. A preview (unit nil)
+-- straight through AbbreviateValue into the setter, never compared. A preview (unit nil)
 -- shows made-up amounts, perPct per percent. Returns false when it blanks the text (dead,
 -- offline, None or an unknown mode), otherwise true.
 function ns.RF_PowerTextInto(fs, mode, pct, unit, pType, perPct)
@@ -1150,7 +1350,7 @@ function ns.RF_PowerTextInto(fs, mode, pct, unit, pType, perPct)
         fs:SetFormattedText("%.0f", pct)
     elseif mode == "number" or mode == "numberPercent" or mode == "percentNumber" then
         local num
-        if unit then num = AbbreviateNumbers(UnitPower(unit, pType)) else num = AbbreviateNumbers(pct * perPct) end
+        if unit then num = AbbreviateValue(UnitPower(unit, pType), "power") else num = AbbreviateValue(pct * perPct, "power") end
         if mode == "number" then
             fs:SetText(num)
         elseif mode == "numberPercent" then

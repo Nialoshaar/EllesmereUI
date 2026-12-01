@@ -104,6 +104,7 @@ local function PendingWatcherOnEvent(self, event, u)
     if ns.RemoveFriendlyNPCOverlayForUnit then
         ns.RemoveFriendlyNPCOverlayForUnit(u, currentPlate)
     end
+    ns.NP_DropNameOnlyMarker(currentPlate)
     -- Remove friendly plate WITHOUT restoring Blizzard UF (we'll suppress it as enemy)
     if ns.RemoveFriendlyPlateNoRestore then
         ns.RemoveFriendlyPlateNoRestore(u)
@@ -150,6 +151,7 @@ local function EnemyWatcherOnEvent(self, event, u)
         pendingUnits[u] = currentPlate
         pendingWatchers[u] = AcquirePendingWatcher(u)
         if ns.TryAddFriendlyPlate then ns.TryAddFriendlyPlate(u) end
+        ns.NP_SyncNameOnlyMarker(currentPlate, u)
     end
 end
 
@@ -261,7 +263,7 @@ factionFrame:SetScript("OnEvent", function(_, event, unit)
     end
     -- Tap state changes arrive here, not on any per-plate event. WoW
     -- Forever's level box follows too: whether a unit can be attacked picks
-    -- its level's colour, and the player's own faction moves every one.
+    -- its level's color, and the player's own faction moves every one.
     local plate = ns.plates[unit]
     if plate then
         plate:UpdateHealthColor()
@@ -295,6 +297,9 @@ end
 -- Drop the highlight tracking if `plate` is the one currently highlighted.
 -- Called from both enemy and friendly plate removal.
 function ns._ClearMouseoverPlate(plate)
+    -- Only a hovered or targeted plate going away moves what the NPC overlays show
+    -- (the target's plate stays the cached one until after this call).
+    local pointed = ns._currentMouseoverPlate == plate or ns._cachedTargetPlate == plate
     if ns._currentMouseoverPlate == plate then
         ns._currentMouseoverPlate = nil
         if ns._mouseoverTicker then ns._mouseoverTicker:Cancel(); ns._mouseoverTicker = nil end
@@ -306,6 +311,9 @@ function ns._ClearMouseoverPlate(plate)
         if plate.ApplyBorder then plate:ApplyBorder() end
     end
     plate._hoverFxOn = nil
+    if pointed and ns.FriendlyOverlayActive and ns.FriendlyOverlayActive() then
+        ns.QueueNPCOverlayPass()
+    end
 end
 
 function ns._UpdateMouseover()
@@ -314,6 +322,9 @@ function ns._UpdateMouseover()
         ns.HideHoverEffect(cur)
         ns.ClearHoverExtras(cur)
         ns._currentMouseoverPlate = nil
+    end
+    if ns.FriendlyOverlayActive and ns.FriendlyOverlayActive() then
+        ns.OnTargetChangedNPCOverlays()
     end
     if not UnitExists("mouseover") then return end
     local found
@@ -343,7 +354,7 @@ ns.FRIENDLY_Y_BASE = 26
 -- Refresh Y-offset on all visible friendly name-only plates
 function ns.RefreshFriendlyNameOnlyOffset()
     local db = p or defaults
-    local nameOnly = (db.friendlyNameOnly ~= false)
+    local nameOnly = ns.FriendlyNameOnlyNow(db)
     local yOff = nameOnly and ((db.friendlyNameOnlyYOffset or 0) + ns.FRIENDLY_Y_BASE) or 0
     for unit, nameplate in pairs(pendingUnits) do
         if nameplate.UnitFrame then
@@ -373,11 +384,11 @@ manager:SetScript("OnEvent", function(self, event, unit)
             if ns.TryColorFriendlyNPCName then ns.TryColorFriendlyNPCName(unit, nameplate) end
             -- Hide NPC health bars in name-only mode (show name only)
             if ns.TrySuppressNPCHealthBar then ns.TrySuppressNPCHealthBar(unit, nameplate) end
-            -- Ensure the Blizzard UF is visible for name-only friendly plates. UnitFrames are
+            -- Ensure the Blizzard UF is visible for name-only friendly player plates. UnitFrames are
             -- pooled; children an earlier enemy parked already came back in the
-            -- OnNamePlateAdded hook (ns.NP_ReclaimBlizzardFrame).
+            -- OnNamePlateAdded hook (ns.NP_ReclaimBlizzardFrame). Friendly NPCs and pets stay suppressed.
             local db = p or defaults
-            if db.friendlyNameOnly ~= false then
+            if ns.FriendlyNameOnlyNow(db) and UnitIsPlayer(unit) then
                 local uf = nameplate.UnitFrame
                 if uf then
                     -- Restore alpha in case the recycled UF was suppressed
@@ -430,14 +441,13 @@ manager:SetScript("OnEvent", function(self, event, unit)
         -- The driver has already released this base's UnitFrame (base.UnitFrame is nil
         -- here); its parked pieces come back on the next acquire (ns.NP_ReclaimBlizzardFrame).
         local nameplate = C_NamePlate.GetNamePlateForUnit(unit)
-        -- Restore NPC name color if we tinted it
-        if nameplate and ns.RestoreFriendlyNPCNameColor then
-            ns.RestoreFriendlyNPCNameColor(nameplate)
+        -- Hand the plate back: its overlay and anything this file parked on it
+        if nameplate and ns.RestoreNPCNameplate then
+            ns.RestoreNPCNameplate(nameplate)
         end
-        -- Restore NPC health bar if we suppressed it
-        if nameplate and ns.RestoreNPCHealthBar then
-            ns.RestoreNPCHealthBar(nameplate)
-        end
+        -- The base is often unfindable by now (the driver clears its unit first),
+        -- and a name-only NPC overlay left on one would outlive the unit it names.
+        if ns.ReleaseOrphanNPCOverlays then ns.ReleaseOrphanNPCOverlays() end
         -- Drop the name-only Y-offset flag only: the pool release clears the UnitFrame's
         -- anchors and the next acquire re-anchors it (SetAllPoints).
         if nameplate then
@@ -485,6 +495,12 @@ manager:SetScript("OnEvent", function(self, event, unit)
         -- Non-Target and Out of Combat Opacity: gaining/losing a target flips every plate's
         -- fade state, so this is the one full-iteration site. Zero cost while off (compares).
         if ns._ntAlpha < 1 or ns._oocAlpha < 1 then ns.NT_ApplyAll() end
+        if ns.FriendlyOverlayActive and ns.FriendlyOverlayActive() then
+            -- Second pass on the next frame: the plate's own unit is not always
+            -- settled when PLAYER_TARGET_CHANGED runs.
+            ns.OnTargetChangedNPCOverlays()
+            ns.QueueNPCOverlayPass()
+        end
     elseif event == "PLAYER_FOCUS_CHANGED" then
         -- PERF: only update old + new focus plates instead of iterating all
         local oldFocus = ns._cachedFocusPlate
@@ -506,6 +522,9 @@ manager:SetScript("OnEvent", function(self, event, unit)
                 local castH = GetCastBarHeight()
                 if UnitIsUnit(plate.unit, "focus") then
                     castH = math.floor(castH * focusPct / 100 + 0.5)
+                    plate._focusCastSized = true
+                else
+                    plate._focusCastSized = nil
                 end
                 ns.LayoutCastBar(plate, ns.GetHealthBarWidth(), castH)
                 ns.LayoutCastIcon(plate, castH)
@@ -538,6 +557,10 @@ manager:SetScript("OnEvent", function(self, event, unit)
             -- arrows sit outside of, so re-run arrow positioning (no-op without arrows).
             ns.PositionArrowsOutsideAuras(plate)
         end
+        -- A marked NPC is shown by the name-only overlay even with its nameplate
+        -- toggle off, so the marker has to decide those plates too.
+        if ns.RefreshMarkedNPCOverlays then ns.RefreshMarkedNPCOverlays() end
+        ns.NP_RepaintNameOnlyMarkers()
     elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
         for _, plate in pairs(ns.plates) do
             plate:UpdateHealthColor()

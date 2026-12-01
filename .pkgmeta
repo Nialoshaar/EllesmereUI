@@ -55,11 +55,12 @@ ignore:
   - .gitattributes
   - .kiro
   - .tools
+  - _tools
   - CONTRIBUTING_TRANSLATIONS.md
   - EllesmereUILocales/_keys.txt
+  - EllesmereUIBlizzardSkin/ARCHITECTURE.md
   - README.md
   - CHANGELOG.md
   - AGENTS.md
-  - EllesmereUILoadoutManager
   - EllesmereUISimpleLootCouncil
   - EllesmereUISimpleLootCouncil/LocaleKeys.txt

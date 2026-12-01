@@ -22,6 +22,7 @@ local ICONS = EUI.ICONS_PATH
 local G = EUI.ELLESMERE_GREEN
 local DARK_BG, TEXT_DIM, TEXT_SECTION = EUI.DARK_BG, EUI.TEXT_DIM, EUI.TEXT_SECTION
 local BORDER = EUI.BORDER_COLOR
+local tipOwner
 
 S.color = {
     canvas       = { DARK_BG.r, DARK_BG.g, DARK_BG.b },
@@ -559,7 +560,7 @@ function S.Button(parent, text, opts)
     w = math.max(w, h)
     P.Size(b, w, h)
 
-    local bg, border, label = EUI.MakeStyledButton(b, "", fontHeight, EUI.WB_COLOURS, nil, not S.rounded)
+    local bg, border, label = EUI.MakeStyledButton(b, "", fontHeight, EUI.WB_COLOURS)
     label:SetFontObject(font)
     label:SetAlpha(1)
     label:SetJustifyH("CENTER")
@@ -771,9 +772,12 @@ function S.Button(parent, text, opts)
     end
 
     local reasonShown = false
+    local reasonOwner
     local function hideReason()
         if not reasonShown then return end
         reasonShown = false
+        if tipOwner == reasonOwner then tipOwner = nil end
+        reasonOwner = nil
         EUI.HideWidgetTooltip()
     end
 
@@ -795,9 +799,11 @@ function S.Button(parent, text, opts)
     b:HookScript("OnEnter", function(self)
         if enabled or not self.slcReason then return end
         reasonShown = true
+        reasonOwner = self.slcTipUnder or self
         if self.slcTipUnder then
             S.TextTooltip(self, self.slcReason, self.slcTipUnder, true)
         else
+            tipOwner = self
             EUI.ShowWidgetTooltip(self, self.slcReason, { force = true })
         end
     end)
@@ -1541,10 +1547,15 @@ function S.TextTooltip(owner, text, under, force)
     else
         opts = { anchor = "right", justify = "LEFT", force = force }
     end
+    tipOwner = anchor
     EUI.ShowWidgetTooltip(anchor, text, opts)
 end
 
+
+function S.TextTooltipOwner() return tipOwner end
+
 function S.HideTextTooltip()
+    tipOwner = nil
     EUI.HideWidgetTooltip()
 end
 
@@ -1619,11 +1630,23 @@ end
 
 local menuOwner
 
+
+local menuWindows = setmetatable({}, { __mode = "k" })
+local function CloseWithWindow(anchor)
+    local window = S.WindowOf(anchor)
+    if not window or window == UIParent or menuWindows[window] then return end
+    menuWindows[window] = true
+    window:HookScript("OnHide", function(self)
+        if menuOwner and S.WindowOf(menuOwner) == self then S.CloseContextMenu() end
+    end)
+end
+
 function S.ContextMenu(anchor, items, opts)
     for _, item in ipairs(items) do
         if type(item) == "table" and item.checkbox then return CheckboxMenu(anchor, items) end
     end
     menuOwner = anchor
+    CloseWithWindow(anchor)
     EUI.ShowContextMenu(anchor, MenuItems(items), MenuOpts(opts))
 end
 

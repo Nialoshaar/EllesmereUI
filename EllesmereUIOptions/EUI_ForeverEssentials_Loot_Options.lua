@@ -42,8 +42,9 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
     end
     -- Auction prices count only while the tracker or an item price shows, and
     -- only with the price addon's API at hand.
+    local FE = EllesmereUI._ModuleNS["EllesmereUIForeverEssentials"]
     local function auctionSource()
-        return EllesmereUI._ModuleNS["EllesmereUIForeverEssentials"].AuctionAPI() ~= nil
+        return FE.PriceSourceLoaded("AUCTIONATOR") or FE.PriceSourceLoaded("BBB")
     end
     local function pricesUnused()
         return not (LF.Get("tracker") or (LF.Get("items") and LF.Get("showPrice")))
@@ -53,7 +54,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
     end
     local function auctionTip()
         if off() then return "Loot Feed" end
-        if not auctionSource() then return "This option requires Auctionator to be loaded." end
+        if not auctionSource() then return "This option requires Auctionator or BootyBayBroker to be loaded." end
         return "This option requires Gold per Hour Tracker or Show Item Price to be enabled."
     end
     local function style()
@@ -91,7 +92,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
         return Bind({ type = "slider", text = text, tooltip = tooltip, min = min, max = max, step = 1 },
             key, apply or LF.ApplyStyle)
     end
-    -- An inline swatch for the prefix .. "R" / "G" / "B" colour.
+    -- An inline swatch for the prefix .. "R" / "G" / "B" color.
     local function Swatch(region, prefix, tooltip, disabled, disabledTooltip)
         EllesmereUI.BuildInlineSwatches(region, { {
             tooltip = tooltip, disabled = disabled, disabledTooltip = disabledTooltip,
@@ -115,14 +116,12 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
 
     _, h = W:DualRow(parent, y,
         { type = "toggle", text = "Enable Loot Feed",
-          tooltip = "Shows what you loot and gain as short-lived rows that fade out.",
           getValue = function() return not off() end,
           setValue = function(v)
               LF.Cfg().enabled = v
               Reapply()
           end },
         { type = "labeledButton", text = "Preview", buttonText = "Show Samples",
-          tooltip = "Shows a sample row for every enabled source.",
           disabled = off, disabledTooltip = "Loot Feed",
           onClick = function() LF.Preview() end }
     );  y = y - h
@@ -135,8 +134,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
             end
             EllesmereUI:RefreshPage()
         end),
-        Bind({ type = "slider", text = "Accent Bar Width", min = 0, max = 6, step = 1,
-               tooltip = "0 hides the accent bar." }, "barWidth", LF.ApplyStyle,
+        Bind({ type = "slider", text = "Accent Bar Width", min = 0, max = 6, step = 1 }, "barWidth", LF.ApplyStyle,
             function() return off() or style() == "BOX" or style() == "TOAST" end,
             function() return off() and "Loot Feed" or "Style" end)
     );  y = y - h
@@ -149,25 +147,23 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
     _, h = W:SectionHeader(parent, "SOURCES", y);  y = y - h
 
     _, h = W:DualRow(parent, y,
-        Toggle("items", "Items", "Items you loot or receive.", Reapply),
-        Toggle("money", "Money", "Money you loot.", Reapply)
+        Toggle("items", "Items", nil, Reapply),
+        Toggle("money", "Money", nil, Reapply)
     );  y = y - h
 
     _, h = W:DualRow(parent, y,
-        Toggle("reputation", "Reputation",
-            "Reputation gains and losses, with your progress in the current standing.", Reapply),
-        Toggle("currency", "Currencies", "Honor, badges and other currencies, with your total.", Reapply)
+        Toggle("reputation", "Reputation", nil, Reapply),
+        Toggle("currency", "Currencies", nil, Reapply)
     );  y = y - h
 
     _, h = W:DualRow(parent, y,
-        Toggle("skills", "Skill Ups", "Weapon and profession skill increases.", Reapply),
-        Toggle("rolls", "Loot Rolls",
-            "Who won each group loot roll and with what roll. Your own wins add the roll to the item's row.",
-            Reapply)
+        Toggle("skills", "Skill Ups", nil, Reapply),
+        Toggle("rolls", "Loot Rolls", nil, Reapply)
     );  y = y - h
 
-    _, h = W:DualRow(parent, y,
-        Toggle("tracker", "Gold per Hour Tracker", "Pins a row with your gold per hour.",
+    local trackerRow
+    trackerRow, h = W:DualRow(parent, y,
+        Toggle("tracker", "Gold per Hour Tracker", nil,
             function()
                 LF.Apply()
                 LF.ApplyStyle()
@@ -175,8 +171,21 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
                     EllesmereUI.RepositionBarToMover("EUI_LootFeed")
                 end
                 EllesmereUI:RefreshPage()
-            end)
+            end),
+        Toggle("history", "Loot History",
+            "Kept across reloads. Shift + mouse wheel over the feed to look back.",
+            Reapply)
     );  y = y - h
+    EllesmereUI.BuildInlineCog(trackerRow._rightRegion, { title = "Loot History",
+        disabled = function() return off() or not LF.Get("history") end,
+        disabledTooltip = "Loot History",
+        rows = {
+            { type = "slider", label = "Rows to Keep", min = 50, max = 500, step = 50,
+              tooltip = "Lowering it removes the oldest rows.",
+              get = function() return LF.Get("historyMax") end,
+              set = function(v) LF.Cfg().historyMax = v; Reapply() end },
+        },
+    })
 
     _, h = W:Spacer(parent, y, 20);  y = y - h
 
@@ -189,25 +198,39 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
 
     _, h = W:DualRow(parent, y,
         Bind({ type = "dropdown", text = "Minimum Quality", values = qualityValues, order = qualityOrder,
-               tooltip = "Items below this quality are not shown.",
                getValue = function() return tostring(LF.Get("minQuality")) end,
                setValue = function(v)
                    LF.Cfg().minQuality = tonumber(v)
                    LF.RefreshPreview()
                end }, nil, nil, itemsOff, "Items"),
-        Toggle("showIlvl", "Show Item Level", "Shows the item level of weapons and armor.", LF.RefreshPreview,
+        Toggle("showIlvl", "Show Item Level", nil, LF.RefreshPreview,
             itemsOff, "Items")
     );  y = y - h
 
-    _, h = W:DualRow(parent, y,
-        Toggle("showPrice", "Show Item Price", "Shows what the looted stack is worth.",
+    local priceRow
+    priceRow, h = W:DualRow(parent, y,
+        Toggle("showPrice", "Show Item Price", nil,
             function()
                 LF.RefreshPreview()
-                EllesmereUI:RefreshPage()  -- Use Auctionator Prices greys with it
+                EllesmereUI:RefreshPage()  -- Use Auction Prices greys with it
             end, itemsOff, "Items"),
-        Toggle("auctionPrices", "Use Auctionator Prices", "Prices items from Auctionator scans.",
-            LF.RefreshPreview, auctionOff, auctionTip)
+        Toggle("auctionPrices", "Use Auction Prices", nil,
+            function()
+                LF.RefreshPreview()
+                EllesmereUI:RefreshPage()  -- the cog's disabled state
+            end, auctionOff, auctionTip)
     );  y = y - h
+    EllesmereUI.BuildInlineCog(priceRow._rightRegion, { title = "Use Auction Prices",
+        disabled = function() return auctionOff() or not LF.Get("auctionPrices") end,
+        disabledTooltip = "Use Auction Prices",
+        rows = {
+            { type = "dropdown", label = "Price Source",
+              values = FE.PRICE_SOURCES, order = FE.PRICE_SOURCE_ORDER,
+              get = function() return FE.PriceSource(LF.Get("priceSource")) end,
+              set = function(v) LF.Cfg().priceSource = v; LF.RefreshPreview() end,
+              itemDisabled = function(v) return not FE.PriceSourceLoaded(v) end },
+        },
+    })
 
     _, h = W:Spacer(parent, y, 20);  y = y - h
 
@@ -223,7 +246,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
 
     _, h = W:DualRow(parent, y,
         Slider("maxRows", "Max Rows", 1, 12),
-        Slider("duration", "Display Time", 1, 30, "Seconds a row stays before it fades out.")
+        Slider("duration", "Display Time", 1, 30)
     );  y = y - h
 
     _, h = W:DualRow(parent, y,
@@ -234,7 +257,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
 
     _, h = W:DualRow(parent, y,
         Slider("spacing", "Spacing", 0, 30,
-            "Space between loot rows or Icon Tray tiles. Loot Toast adds room for its decorative frame."),
+            "Loot Toast adds room for its frame."),
         BLANK()
     );  y = y - h
 
@@ -251,7 +274,6 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
         Bind({ type = "dropdown", text = "Background Texture", values = textureValues, order = textureOrder },
             "bgTexture", LF.ApplyStyle),
         Bind({ type = "slider", text = "Background", min = 0, max = 100, step = 1,
-               tooltip = "Opacity of the row background.",
                getValue = function() return math.floor(LF.Get("bgA") * 100 + 0.5) end,
                setValue = function(v)
                    LF.Cfg().bgA = v / 100
@@ -266,7 +288,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
     local borderRow
     borderRow, h = W:DualRow(parent, y,
         Bind({ type = "dropdown", text = "Border Style", values = borderValues, order = borderOrder,
-               tooltip = "Accent Bar applies the border to the icon.",
+               tooltip = "In Accent Bar style, the border goes around the icon.",
                getValue = function() return LF.Get("borderTexture") or "solid" end,
                setValue = function(v)
                    local c = LF.Cfg()
@@ -282,7 +304,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
                    EllesmereUI:RefreshPage(true)
                end }, nil, nil, borderOff, function() return off() and "Loot Feed" or "Style" end),
         EllesmereUI.BorderPxSliderCfg{
-            trackWidth = 120, tooltip = "0 hides the border.",
+            trackWidth = 120,
             disabled = borderOff, disabledTooltip = function() return off() and "Loot Feed" or "Style" end,
             getStep = function() return LF.Get("borderSize") end,
             setStep = function(v)
@@ -294,7 +316,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
             setPx = function(v) LF.Cfg().borderSizePx = v end,
             apply = function() LF.ApplyStyle(); EllesmereUI:RefreshPage() end }
     );  y = y - h
-    if not EllesmereUI._prebuilding then
+    do
         local offsetX, offsetY = EllesmereUI.BorderOffsetCogRows{
             getTex = function() return LF.Get("borderTexture") end,
             getStep = function() return LF.Get("borderSize") end,
@@ -323,7 +345,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
                   get = function() return LF.Get("borderBehind") end,
                   set = function(v) LF.Cfg().borderBehind = v; LF.ApplyStyle() end },
                 { type = "toggle", label = "Separator",
-                  tooltip = "Adds a matching divider beside the icon (Box) or the accent bar (Icon Tray).",
+                  tooltip = "Adds a divider beside the icon or accent bar.",
                   hidden = function() return style() ~= "BOX" and style() ~= "TRAY" end,
                   disabled = function()
                       return LF.Get("borderSize") == 0 or (style() == "TRAY" and LF.Get("barWidth") == 0)
@@ -336,6 +358,8 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
                   get = function() return LF.Get("separator") end,
                   set = function(v) LF.Cfg().separator = v; LF.ApplyStyle() end },
             } })
+    end
+    if not EllesmereUI._prebuilding then
         Swatch(borderRow._rightRegion, "border", "Border Color", noBorderColor,
             function()
                 if off() then return "Loot Feed" end
@@ -345,7 +369,7 @@ _G._EUI_BuildLootFeedPage = function(pageName, parent, yOffset)
     end
 
     _, h = W:DualRow(parent, y,
-        Toggle("qualityBorder", "Quality Borders", "Colors item rows by item quality.", LF.ApplyStyle,
+        Toggle("qualityBorder", "Quality Borders", nil, LF.ApplyStyle,
             function()
                 if off() or not LF.Get("items") then return true end
                 return style() ~= "BAR" and style() ~= "TOAST" and LF.Get("borderSize") == 0

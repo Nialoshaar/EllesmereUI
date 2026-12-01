@@ -415,15 +415,34 @@ function EllesmereUI._UnlockSetBarAlpha(frame, a)
     if note then note(frame, a) end
 end
 
+-- Blank a bar frame for one frame around a resize or a re-sync, then give it
+-- back the alpha it had: an element faded by its own setting keeps its fade (an
+-- alpha that cannot be read comes back as 1). A second blank before the
+-- restore keeps the first alpha.
+local blankedAlpha = setmetatable({}, { __mode = "k" })
+function EllesmereUI._UnlockBlankBar(frame)
+    if not blankedAlpha[frame] then
+        local a = frame:GetAlpha()
+        blankedAlpha[frame] = (type(a) == "number" and not issecretvalue(a)) and a or 1
+    end
+    EllesmereUI._UnlockSetBarAlpha(frame, 0)
+end
+function EllesmereUI._UnlockUnblankBar(frame)
+    local a = blankedAlpha[frame]
+    if not a then return end
+    blankedAlpha[frame] = nil
+    EllesmereUI._UnlockSetBarAlpha(frame, a)
+end
+
 -- DeferMoverSync: sync now (no blink) and again next frame to catch layout-engine
 -- flush moves; hides the bar frame meanwhile to prevent a visual jump.
 local function DeferMoverSync(m, syncFn, barFrame)
     if not m then return end
-    if barFrame then EllesmereUI._UnlockSetBarAlpha(barFrame, 0) end
+    if barFrame then EllesmereUI._UnlockBlankBar(barFrame) end
     syncFn(m)
     C_Timer.After(0, function()
         if m then syncFn(m) end
-        if barFrame then EllesmereUI._UnlockSetBarAlpha(barFrame, 1) end
+        if barFrame then EllesmereUI._UnlockUnblankBar(barFrame) end
     end)
 end
 
@@ -459,7 +478,7 @@ end
 --  Constants
 -------------------------------------------------------------------------------
 local FONT_PATH   = (EllesmereUI.GetFontPath("extras"))
-    or "Interface\\AddOns\\EllesmereUI\\media\\fonts\\Expressway.TTF"
+    or "Interface\\AddOns\\EllesmereUI\\media\\fonts\\EUI Highway.ttf"
 
 -- At very low UI scale the overlays/top bar are hard to read, so they're nudged up.
 -- The `UIParent:GetEffectiveScale() < 0.6` test is inlined at each use site (not a
@@ -629,7 +648,15 @@ EllesmereUI._ELEMENT_SETTINGS_MAP = {
     ["ERB_Health"]        = { module = "EllesmereUIResourceBars",       page = "Class, Power and Health Bars", sectionName = "HEALTH BAR",           highlightText = "Bar Height" },
     ["ERB_Power"]         = { module = "EllesmereUIResourceBars",       page = "Class, Power and Health Bars", sectionName = "POWER BAR",            highlightText = "Bar Height" },
     ["ERB_ClassResource"] = { module = "EllesmereUIResourceBars",       page = "Class, Power and Health Bars", sectionName = "CLASS RESOURCE BAR",   highlightText = "Bar Height" },
-    ["ERB_CastBar"]       = { module = "EllesmereUIResourceBars",       page = "Cast Bar",                     sectionName = "BAR DISPLAY",          highlightText = "Bar Height" },
+    ["ERB_CastBar"]       = { module = "EllesmereUIResourceBars",       page = "Cast Bar",                     sectionName = "LAYOUT",               highlightText = "Height" },
+    -- Mirror Timers: their stack's one mover, the OTHER BARS section of the Cast Bar page.
+    ["ERB_MirrorBars"]    = { module = "EllesmereUIResourceBars",       page = "Cast Bar",                     sectionName = "OTHER BARS" },
+    -- Each bar's own page, at the section its Move in Unlock Mode sits on.
+    ["ERB_GCDBar"]        = { module = "EllesmereUIResourceBars",       page = "GCD Bar",                      sectionName = "LAYOUT" },
+    ["ERB_SwingTimer"]    = { module = "EllesmereUIResourceBars",       page = "Swing Timer",                  sectionName = "LAYOUT" },
+    ["ERB_TotemBar"]      = { module = "EllesmereUIResourceBars",       page = "Totem Bar",                    sectionName = (EllesmereUI.IS_FOREVER == true) and "ACTIVE TOTEM BAR" or "LAYOUT", highlightText = "Icon Size" },
+    ["ERB_CallTotemBar"]  = { module = "EllesmereUIResourceBars",       page = "Totem Bar",                    sectionName = "CALL TOTEM BAR",       highlightText = "Icon Size" },
+    ["EUI_ArcaneSoul"]    = { module = "EllesmereUIResourceBars",       page = "Class, Power and Health Bars", sectionName = "ARCANE SOUL (SUNFURY)" },
 
     -- Action Bars (all share "Bar Display" page; dropdown pre-selected to correct bar)
     ["MainBar"]   = { module = "EllesmereUIActionBars",          page = "Bar Display",                  sectionName = "LAYOUT",  preSelectFn = SelectActionBar("MainBar"),   highlightText = "Icon Size" },
@@ -663,6 +690,7 @@ EllesmereUI._ELEMENT_SETTINGS_MAP = {
     ["EUI_CombatAlert"]    = { module = "EllesmereUIQoL",             page = "QoL",   sectionName = "ALERTS",            highlightText = "Combat Alert" },
     ["EUI_BattleRes"]      = { module = "EllesmereUIQoL",             page = "QoL",   sectionName = "BATTLE RES",        highlightText = "Enable BattleRes Icon" },
     ["EUI_Bloodlust"]      = { module = "EllesmereUIQoL",             page = "QoL",   sectionName = "BLOODLUST TRACKER", highlightText = "Enable Bloodlust Icon" },
+    ["EUI_WaypointArrow"]  = { module = "EllesmereUIQoL",             page = "QoL",   sectionName = "WAYPOINTS",         highlightText = "Waypoint Arrow" },
 
     -- Forever Essentials (WoW Forever only): Junk Items sits on the General page
     ["EUI_JunkList"]       = { module = "EllesmereUIForeverEssentials", page = "General", sectionName = "JUNK ITEMS", highlightText = "Enable Junk Items Window" },
@@ -690,7 +718,7 @@ EllesmereUI._ELEMENT_SETTINGS_MAP = {
     ["EDM_IconHistory"]    = { module = "EllesmereUIDamageMeters",    page = "Spell History",     sectionName = "ICON HISTORY",      highlightText = "Enable Icon History" },
 
     -- Raid + Party Frames (separate registered pages/tabs)
-    ["RF_RaidFrames"]      = { module = "EllesmereUIRaidFrames",      page = "Raid",              sectionName = "FRAME SIZES",       highlightText = "20 Man Frame Width" },
+    ["RF_RaidFrames"]      = { module = "EllesmereUIRaidFrames",      page = "Frames",            sectionName = "FRAME SIZES",       highlightText = "20 Man Frame Width" },
     ["RF_PartyFrames"]     = { module = "EllesmereUIRaidFrames",      page = "Party",             sectionName = "FRAMES",            highlightText = "Frame Width" },
 
     -- CDM dynamic bars: "CDM_<key>"/"TBB_<idx>" resolve to these shared tab entries

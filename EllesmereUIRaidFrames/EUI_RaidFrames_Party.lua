@@ -80,7 +80,9 @@ do
     local map = {
         healthBar = {
             "healthBarTexture", "healthBarOpacity", "healthColorMode",
-            "customFillColor", "dynamicColor100", "dynamicColor50", "dynamicColor0",
+            "customFillColor", "dynamicColor100", "dynamicColor50", "dynamicColor0", "dynamicLow", "dynamicHigh",
+            "healthGradientEnabled", "healthGradientDir", "healthGradientColor", "healthGradientEndMode",
+            "bgGradientEnabled", "bgGradientDir", "bgGradientColor", "bgGradientEndMode",
             "customBgColor", "bgClassColored", "bgDarkness", "smoothBars",
             "healPrediction", "healPredOpacity", "healPredColor",
             "healthVerticalFill", "healthInvertFill",
@@ -104,6 +106,7 @@ do
             "powerBorderStyle", "powerBorderMatchFrame", "powerBorderMatchColor", "powerBorderSize", "powerBorderColor", "powerBorderAlpha",
             "powerShowForHealer", "powerShowForTank", "powerShowForDPS", "smoothPowerBars",
             "powerUniformAnchors", "extendHealthBehindPower",
+            "powerGradientEnabled", "powerGradientDir", "powerGradientColor",
         },
         textDisplay = {
             "nameSize", "nameMaxLength", "nameFormat", "nameColorMode", "nameCustomColor",
@@ -272,6 +275,7 @@ ns._partyProxy = setmetatable({}, {
             local pv = rawget(db.profile, "party_" .. key)
             if pv ~= nil then return pv end
         end
+        -- Raid-only border color mode and gradient settings always fall through to Raid.
         return db and db.profile and db.profile[key]
     end,
 })
@@ -407,6 +411,22 @@ ns._scaledPartyProxy = setmetatable({}, { __index = function(_, key)
     return val
 end })
 
+-- Settings with no default that a paint path reads, materialized as false while
+-- unset (no profile and no party value), so the read is a plain table hit and
+-- never the proxies' __index: the Gradients' End modes (EllesmereUI.GradientEndColor;
+-- the border's is the raid's alone and falls through on the party view) and the
+-- Gradients' on switches, which the paints test for truth only (the background's
+-- on every health tick).
+local UNSET_FALSE_KEYS = { "borderGradientEndMode", "healthGradientEndMode", "bgGradientEndMode",
+    "healthGradientEnabled", "bgGradientEnabled", "powerGradientEnabled",
+    "statusDeadGradientEnabled", "statusOfflineGradientEnabled" }
+local function FillUnsetFalse(t)
+    for i = 1, #UNSET_FALSE_KEYS do
+        local k = UNSET_FALSE_KEYS[i]
+        if rawget(t, k) == nil then rawset(t, k, false) end
+    end
+end
+
 -- MATERIALIZED effective settings: every render-path read goes through the four proxies,
 -- whose __index closures (section checks, overlay checks, scale multiplies) were
 -- per-read Lua dispatch on the hottest path in group combat. Since the transforms'
@@ -446,6 +466,7 @@ function ns._RefreshProxyModes()
             end
         end
     end
+    FillUnsetFalse(pp)
 
     -- _scaledProfile: raid tier dimensions + indicator scale.
     local sp = ns._scaledProfile
@@ -460,6 +481,7 @@ function ns._RefreshProxyModes()
     end
     if ns._activeSizeW then rawset(sp, "frameWidth", ns._activeSizeW) end
     if ns._activeSizeH then rawset(sp, "frameHeight", ns._activeSizeH) end
+    FillUnsetFalse(sp)
 
     -- _scaledPartyProxy: party view + party dimensions + party scale.
     -- Overlay active = stay empty (full-chain fallthrough serves the panel).
@@ -733,20 +755,50 @@ ns._PositionPartySlots = function(bw, bh, cs, unitGrowth)
 
     local sb = ns._partySelfButton
     if useSelf then
-        local selfSlot, hdrSlot = 0, 1
+        local hdrSlot = pSelfLast and 0 or 1
+        ns._partyHeader:ClearAllPoints()
+        ns._partyHeader:SetPoint(basePoint, ns._partyContainerFrame, basePoint, PixelSnap(slotStepX * hdrSlot) + cShiftX, PixelSnap(slotStepY * hdrSlot) + cShiftY)
+        -- The gap between the header's far edge and the self button (Self Last).
+        local selfGap = cs
         if pSelfLast then
+            -- Self Last: the self button hangs off the header's far edge. The
+            -- header sizes itself to its shown children on every child pass,
+            -- in combat too, so a member who joins mid-fight pushes the self
+            -- button along instead of covering it. Pre-size it the same way.
             local numOthers = (GetNumGroupMembers() or 1) - 1
-            if numOthers < 0 then numOthers = 0 end
-            selfSlot, hdrSlot = numOthers, 0
+            if numOthers < 1 then
+                -- A group that counts nobody but you (an invite not yet
+                -- answered): the header's pass leaves it 0.1 long with no child
+                -- to show. Sized to that, with the self button pulled back by
+                -- the same 0.1, your frame stands exactly on the first slot.
+                if slotStepX ~= 0 then
+                    ns._partyHeader:SetSize(0.1, bh)
+                else
+                    ns._partyHeader:SetSize(bw, 0.1)
+                end
+                selfGap = -0.1
+            elseif slotStepX ~= 0 then
+                ns._partyHeader:SetSize(numOthers * bw + (numOthers - 1) * cs, bh)
+            else
+                ns._partyHeader:SetSize(bw, numOthers * bh + (numOthers - 1) * cs)
+            end
         end
         if sb then
             sb:SetSize(bw, bh)
             sb:ClearAllPoints()
-            sb:SetPoint(basePoint, ns._partyContainerFrame, basePoint, PixelSnap(slotStepX * selfSlot) + cShiftX, PixelSnap(slotStepY * selfSlot) + cShiftY)
+            if not pSelfLast then
+                sb:SetPoint(basePoint, ns._partyContainerFrame, basePoint, cShiftX, cShiftY)
+            elseif unitGrowth == "RIGHT" then
+                sb:SetPoint("TOPLEFT", ns._partyHeader, "TOPRIGHT", selfGap, 0)
+            elseif unitGrowth == "LEFT" then
+                sb:SetPoint("TOPRIGHT", ns._partyHeader, "TOPLEFT", -selfGap, 0)
+            elseif unitGrowth == "UP" then
+                sb:SetPoint("BOTTOMLEFT", ns._partyHeader, "TOPLEFT", 0, selfGap)
+            else -- DOWN
+                sb:SetPoint("TOPLEFT", ns._partyHeader, "BOTTOMLEFT", 0, -selfGap)
+            end
             if not InCombatLockdown() then sb:Show() end
         end
-        ns._partyHeader:ClearAllPoints()
-        ns._partyHeader:SetPoint(basePoint, ns._partyContainerFrame, basePoint, PixelSnap(slotStepX * hdrSlot) + cShiftX, PixelSnap(slotStepY * hdrSlot) + cShiftY)
     else
         if sb and not InCombatLockdown() then sb:Hide() end
         ns._partyHeader:ClearAllPoints()

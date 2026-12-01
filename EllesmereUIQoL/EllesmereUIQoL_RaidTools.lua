@@ -1155,12 +1155,10 @@ do
         tip:SetFrameLevel(900)
         tip:SetClampedToScreen(true)
         tip:Hide()
-        local bg = tip:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(0.067, 0.067, 0.067, 0.97)
-        if EllesmereUI.PP and EllesmereUI.PP.CreateBorder then
-            EllesmereUI.PP.CreateBorder(tip, 0, 0, 0, 0.9, 1, "OVERLAY", 7)
-        end
+        -- The tooltip look (the game tooltip's while Blizzard Skins+ reskins it);
+        -- shown and hidden through the parent's tooltip helpers, at once with
+        -- Relaxed Animations off, faded with it on.
+        EllesmereUI.MakeTooltipLook(tip)
         return tip
     end
 
@@ -1227,6 +1225,8 @@ do
         local innerW = maxLeft + (maxRight > 0 and TIP_COL_GAP + maxRight or 0)
         tip:SetSize(math.max(60, innerW + TIP_PAD * 2),
             math.max(24, totalH + TIP_PAD * 2))
+        -- The game tooltip's Font Size Scale, as the whole tip's scale.
+        tip:SetScale(EllesmereUI.TooltipFontScale())
         local y = -TIP_PAD
         for i = 1, count do
             local row = rows[i]
@@ -1250,13 +1250,13 @@ do
         else
             tip:SetPoint("TOP", ownerFrame, "BOTTOM", 0, -6)
         end
-        tip:Show()
+        EllesmereUI.ShowTooltipFrame(tip)
     end
 
     HideCompactTip = function(ownerFrame)
         if not tip or (ownerFrame and owner ~= ownerFrame) then return end
         owner = nil
-        tip:Hide()
+        EllesmereUI.HideTooltipFrame(tip)
     end
 end
 
@@ -2206,7 +2206,12 @@ local function RegisterUnlock()
             local PP = EllesmereUI and EllesmereUI.PP
             p.compactWidth = math.max(COMPACT_MIN_W,
                 PP and PP.Snap(newW) or math.floor(newW + 0.5))
-            if sections.Group then ApplyLayout() end
+            -- An anchor pass can reach this in combat: the layout shows and hides
+            -- protected buttons, so it waits for the regen Apply.
+            if sections.Group then
+                if InCombatLockdown() then applyPending = true; EnsureEvents()
+                else ApplyLayout() end
+            end
         end,
         setHeight = function(_, newH)
             local p = P()
@@ -2214,7 +2219,10 @@ local function RegisterUnlock()
             local PP = EllesmereUI and EllesmereUI.PP
             p.compactHeight = math.max(COMPACT_MIN_H,
                 PP and PP.Snap(newH) or math.floor(newH + 0.5))
-            if sections.Group then ApplyLayout() end
+            if sections.Group then
+                if InCombatLockdown() then applyPending = true; EnsureEvents()
+                else ApplyLayout() end
+            end
         end,
         savePos = function(_, point, relPoint, x, y)
             if not point then return end

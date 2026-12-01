@@ -2,7 +2,7 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 -------------------------------------------------------------------------------
 --  EUI_Chat_Sidebar.lua
 --
---  Sidebar side, icon colour, background and scale, free-moved icons, the
+--  Sidebar side, icon color, background and scale, free-moved icons, the
 --  portal flyout, the input position and the sidebar width.
 --  Reads the earlier Chat files through ns and ns._internals.
 -------------------------------------------------------------------------------
@@ -67,6 +67,10 @@ function ECHAT.ApplySidebarPosition()
         -- styles) take the divider too, whatever order the passes run in.
         CFD(cf1).sidebarDiv:SetShown(cfg.sidebarSeparate ~= true and not ECHAT.BordersHidden(cfg))
     end
+
+    -- Under the panel's Gradient the sidebar takes the color of the edge it
+    -- now stands beside (ECHAT.PaintPanelFill); its band follows below.
+    if ECHAT.BgGradient(cfg) then ECHAT.PaintSidebarFill() end
 
     -- Re-place the behind-tabs divider continuation onto the new edge.
     if ECHAT.ApplyTabPadding then

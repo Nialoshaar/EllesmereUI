@@ -36,6 +36,11 @@ I.tickFrameSetters[#I.tickFrameSetters + 1] = function(v) tbbTickFrame = v end
 function ns.BuildTrackedBuffBars()
     SetECME(ns.ECME)
     if not ECME or not ECME.db then return end
+    -- Relaxed Animations (ns._motion, nil while off; see the tick file): the
+    -- rebuild hides every bar and the next tick shows the active ones again;
+    -- those shows are not arrivals.
+    local M = ns._motion
+    if M then M.Quiet() end
     -- No InCombatLockdown guard needed: TBB frames are ours (UIParent), not secure Blizzard frames, so positioning in combat is safe.
     SetRebuildPending(false)
     SetReflowDirty(true)
@@ -88,11 +93,12 @@ function ns.BuildTrackedBuffBars()
 
     local anyEnabled = false
     local anyLust = false  -- any enabled bloodlust bar -> needs the Sated listener
-    local anyAntiClip = false  -- WoW Forever: any enabled bar drawing the anti-clip glow
     local lastBarByGroup = {}  -- gid -> previous enabled member frame (chain tail)
+    -- WoW Forever has no pandemic window (ns.CDM_NO_PANDEMIC): no bar draws the glow there.
+    local panOK = not ns.CDM_NO_PANDEMIC
     for i, cfg in ipairs(bars) do
         -- Update gating flags
-        if cfg.pandemicGlow                             then _anyPandemic  = true end
+        if panOK and cfg.pandemicGlow                   then _anyPandemic  = true end
         if cfg.stackThresholdEnabled                    then _anyThreshold = true; _anyStacks = true end
         if (cfg.stacksPosition or "center") ~= "none"  then _anyStacks    = true end
         if cfg.stackBasedBar and cfg.trackType ~= "cooldown"
@@ -112,7 +118,6 @@ function ns.BuildTrackedBuffBars()
         else
             anyEnabled = true
             if cfg.popularKey == "bloodlust" then anyLust = true end
-            if cfg.pandemicGlow then anyAntiClip = true end
             ApplyTrackedBuffBarSettings(bar, cfg)
 
             -- Icon texture: preset icon, else the EFFECTIVE (override-resolved) form of the
@@ -133,7 +138,7 @@ function ns.BuildTrackedBuffBars()
                         if spInfo then iconID = spInfo.iconID end
                     end
                 end
-                if iconID then bar._icon._tex:SetTexture(iconID) end
+                if iconID then ns.SetTBBIconTexture(bar._icon, iconID) end
                 -- Rebuilds can re-pair bar index <-> config (add/remove shifts indices), so
                 -- reset per-bar icon source state and let the next tick re-derive instead of trusting stale caches.
                 bar._lastIconSID = nil
@@ -236,9 +241,6 @@ function ns.BuildTrackedBuffBars()
     end
     SetAnyPandemic(_anyPandemic); SetAnyThreshold(_anyThreshold)
     SetAnyStacks(_anyStacks); SetAnyVisCond(_anyVisCond)
-    -- WoW Forever: a Tracking Bar's Pandemic Glow is the anti-clip glow, which
-    -- listens to your casts only while an enabled bar uses it (EUI_CDM_ForeverAntiClip.lua).
-    if ns.CDM_AntiClipBars then ns.CDM_AntiClipBars(anyAntiClip) end
 
     -- Tick frame: every frame while anything is live (bar fill+spark need smooth updates);
     -- the idle sleeper in UpdateTrackedBuffBarTimers parks it when nothing is.

@@ -25,6 +25,8 @@ local POPUPS = {}
 --     fontPath           (optional; defaults to the options font)
 --     includeGet/excludeGet  -> tri-state map { [spellID] = true|false }
 --     includePrompt/excludePrompt  (Add Spell ID popup messages)
+--     includeTitle/excludeTitle    (optional column titles; default "INCLUDED DEBUFFS" /
+--                                   "EXCLUDED DEBUFFS")
 --     onChanged          (engine reapply, called after every edit)
 --     onAdd(id)          (optional; called on every Add Spell ID, before onChanged)
 --     showAll = { label, get, set }        (optional header toggle)
@@ -400,6 +402,7 @@ function EllesmereUI.ShowTrackedAurasPopup(opts)
                     row.icon = row:CreateTexture(nil, "ARTWORK")
                     row.icon:SetSize(20, 20)
                     row.icon:SetPoint("LEFT", row.box, "RIGHT", 6, 0)
+                    EllesmereUI.SkipListClip(row.icon)
                     row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
                     row.name = row:CreateFontString(nil, "OVERLAY")
                     row.name:SetFont(fontPath, 13, "")
@@ -528,12 +531,12 @@ function EllesmereUI.ShowTrackedAurasPopup(opts)
         return RefreshList
     end
 
-    local refreshInc = MakeSpellColumn(24, "INCLUDED DEBUFFS",
+    local refreshInc = MakeSpellColumn(24, opts.includeTitle or "INCLUDED DEBUFFS",
         EllesmereUI.L(opts.includePrompt or "Enter the spell ID to always show."),
         opts.includeGet,
         opts.excludeGet,
         opts.includeMine)
-    local refreshEx = MakeSpellColumn(268, "EXCLUDED DEBUFFS",
+    local refreshEx = MakeSpellColumn(268, opts.excludeTitle or "EXCLUDED DEBUFFS",
         EllesmereUI.L(opts.excludePrompt or "Enter the spell ID to exclude."),
         opts.excludeGet,
         opts.includeGet)
@@ -640,6 +643,26 @@ function EllesmereUI.ShowSpellBlacklistPopup(opts)
     title:SetTextColor(1, 1, 1, 0.95)
     title:SetText(EllesmereUI.L(opts.title or "Blacklist"))
 
+    -- Escape closes (consumes Escape only, other keys propagate).
+    EllesmereUI.PopupTakeKeys(popup, dimmer)
+    popup:SetScript("OnKeyDown", function(self, key)
+        if InCombatLockdown() then return end
+        self:SetPropagateKeyboardInput(key ~= "ESCAPE")
+        if key == "ESCAPE" then CloseBlacklist() end
+    end)
+
+    -- X close (standard popup chrome: borderless eui-close, top right)
+    local closeBtn = CreateFrame("Button", nil, popup)
+    closeBtn:SetSize(16, 16)
+    closeBtn:SetPoint("TOPRIGHT", popup, "TOPRIGHT", -8, -8)
+    local closeTex = closeBtn:CreateTexture(nil, "OVERLAY")
+    closeTex:SetAllPoints()
+    closeTex:SetTexture("Interface\\AddOns\\EllesmereUI\\media\\icons\\eui-close.png")
+    closeBtn:SetAlpha(0.5)
+    closeBtn:SetScript("OnEnter", function(self) self:SetAlpha(0.9) end)
+    closeBtn:SetScript("OnLeave", function(self) self:SetAlpha(0.5) end)
+    closeBtn:SetScript("OnClick", CloseBlacklist)
+
     local hint = popup:CreateFontString(nil, "OVERLAY")
     hint:SetFont(fontPath, 11, "")
     hint:SetPoint("TOP", title, "BOTTOM", 0, -4)
@@ -727,6 +750,7 @@ function EllesmereUI.ShowSpellBlacklistPopup(opts)
                 row.icon = row:CreateTexture(nil, "ARTWORK")
                 row.icon:SetSize(18, 18)
                 row.icon:SetPoint("LEFT", row, "LEFT", 2, 0)
+                EllesmereUI.SkipListClip(row.icon)
                 row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
                 row.rm = CreateFrame("Button", nil, row)
                 row.rm:SetSize(18, 18)
@@ -785,14 +809,14 @@ function EllesmereUI.ShowSpellBlacklistPopup(opts)
 
     -- Controller in use: the popup joins the controller cursor and answers the
     -- controller's Back (registered while hidden, so it counts from this show);
-    -- the dimmer and the panel are no stops, Cancel clicks the dimmer (the popup
-    -- has no close button), and the cursor starts inside the popup.
+    -- the dimmer and the panel are no stops, Cancel clicks the X, and the
+    -- cursor starts inside the popup.
     if padCP or EllesmereUI.PadNative() then
         if padCP then
             dimmer:SetScript("OnClick", CloseBlacklist)
             EllesmereUI.PadHint(dimmer, "nodepass")
             EllesmereUI.PadHint(popup, "nodepass")
-            popup.CloseButton = dimmer
+            popup.CloseButton = closeBtn
         end
         -- Every open asks: a named dimmer stays registered through the pool's
         -- resets (the call returns at once), an unnamed one is registered anew.

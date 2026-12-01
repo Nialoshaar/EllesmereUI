@@ -149,7 +149,10 @@ initFrame:SetScript("OnEvent", function(self)
     EllesmereUI._consumePendingActionBarSelect = function()
         local pending = EllesmereUI._pendingActionBarSelect
         EllesmereUI._pendingActionBarSelect = nil
-        if pending and barLabels[pending] then _selectedBarKey = pending end
+        if pending and barLabels[pending] then
+            if pending ~= _selectedBarKey then EllesmereUI._UndoWipe() end
+            _selectedBarKey = pending
+        end
     end
 
     ---------------------------------------------------------------------------
@@ -298,6 +301,22 @@ initFrame:SetScript("OnEvent", function(self)
 
     EllesmereUI:RegisterOnShow(UpdatePreview)
 
+    -- Action Bar Spells (ActionBars_Options\BarSpells_Options.lua): the section
+    -- is built only while the profile has bar spells for this character, and a
+    -- spec change can bring them or take them away (Retail, one profile for
+    -- both specs). On the active Bar Display page: built again when the
+    -- section no longer matches, else its rows re-read (Auto Populate is per
+    -- spec). RefreshPage waits for the next show while the panel is closed.
+    local function BarSpellsRecheck()
+        if EllesmereUI:GetActiveModule() ~= "EllesmereUIActionBars"
+           or EllesmereUI:GetActivePage() ~= PAGE_DISPLAY then return end
+        if ns.ABO_BarSpellsStale() then
+            EllesmereUI:RefreshPage(true)
+        elseif optState.barSpellsBuilt then
+            EllesmereUI:RefreshPage()
+        end
+    end
+
     -- Rebuild the preview on spec change (new talent group).
     do
         local specChangeFrame = CreateFrame("Frame")
@@ -309,6 +328,10 @@ initFrame:SetScript("OnEvent", function(self)
                     EllesmereUI:SetContentHeader(_barsHeaderBuilder)
                     UpdatePreviewAndResize()
                 end
+            end
+            -- Action Bar Spells: a frame later, when the new spec reads settled.
+            if ns.ABO_BarSpellsSpecSensitive and ns.ABO_BarSpellsSpecSensitive() then
+                C_Timer.After(0, BarSpellsRecheck)
             end
         end)
     end
@@ -427,14 +450,10 @@ initFrame:SetScript("OnEvent", function(self)
             local l, r = ns.AB_CapsSides(o.key())
             return not (l or r)
         end
-        -- The row slot C.Build swaps for the checklist; its label carries the
-        -- tooltip and dims on a vertical bar.
+        -- The row slot C.Build swaps for the checklist; its label dims on a
+        -- vertical bar.
         function C.Cfg()
-            local classic = EllesmereUI.BlizzStyle.Active("actionbars") == "classic"
             return { type="dropdown", text=o.label,
-              tooltip=(not C.stock) and "Which ends of the bar show end cap art; the cog picks the art."
-                  or classic and "Which ends of the bar show the gryphons."
-                  or "Which ends of the bar show the gryphons or wyverns.",
               values={ __placeholder = "..." }, order={ "__placeholder" },
               disabled=C.Vertical,
               disabledTooltip="Vertical Orientation", requireState="disabled",
@@ -467,40 +486,41 @@ initFrame:SetScript("OnEvent", function(self)
         -- The checklist in `rgn` (a DualRow half built from C.Cfg), its cog
         -- and its Apply to All link.
         function C.Build(rgn)
-            if EllesmereUI._prebuilding then return end
-            if rgn._control then rgn._control:Hide() end
-            local cbDD, cbDDRefresh = EllesmereUI.BuildVisOptsCBDropdown(
-                rgn, 170, rgn:GetFrameLevel() + 2,
-                { { key = "L", label = "Left Endcap" }, { key = "R", label = "Right Endcap" } },
-                function(k)
-                    local l, r = ns.AB_CapsSides(o.key())
-                    if k == "L" then return l end
-                    return r
-                end,
-                function(k, v)
-                    -- Both sides are written, the untouched one as the bar
-                    -- shows it now: a written side never reads a default.
-                    local s = o.store()
-                    local l, r = ns.AB_CapsSides(o.key())
-                    if k == "L" then l = v and true or false else r = v and true or false end
-                    s.endCapLeft, s.endCapRight = l, r
-                    o.write()
-                end, nil, nil, nil, nil, nil,
-                -- Spec Overrides see each click as it happens (the slot's capture).
-                { notifyWrites = true })
-            PP.Point(cbDD, "RIGHT", rgn, "RIGHT", -20, 0)
-            rgn._control = cbDD
-            rgn._lastInline = nil
-            EllesmereUI.RegisterWidgetRefresh(cbDDRefresh)
-            -- The checklist has no disabled state of its own: grey it and
-            -- block clicks on a vertical bar (the row label explains).
-            local function ApplyCapsDisabled()
-                local off = C.Vertical()
-                cbDD:SetAlpha(off and 0.3 or 1)
-                cbDD:EnableMouse(not off)
+            if not EllesmereUI._prebuilding then
+                if rgn._control then rgn._control:Hide() end
+                local cbDD, cbDDRefresh = EllesmereUI.BuildVisOptsCBDropdown(
+                    rgn, 170, rgn:GetFrameLevel() + 2,
+                    { { key = "L", label = "Left Endcap" }, { key = "R", label = "Right Endcap" } },
+                    function(k)
+                        local l, r = ns.AB_CapsSides(o.key())
+                        if k == "L" then return l end
+                        return r
+                    end,
+                    function(k, v)
+                        -- Both sides are written, the untouched one as the bar
+                        -- shows it now: a written side never reads a default.
+                        local s = o.store()
+                        local l, r = ns.AB_CapsSides(o.key())
+                        if k == "L" then l = v and true or false else r = v and true or false end
+                        s.endCapLeft, s.endCapRight = l, r
+                        o.write()
+                    end, nil, nil, nil, nil, nil,
+                    -- Spec Overrides see each click as it happens (the slot's capture).
+                    { undoDeep = o.store, undoAfter = function() o.write() end, notifyWrites = true })
+                PP.Point(cbDD, "RIGHT", rgn, "RIGHT", -20, 0)
+                rgn._control = cbDD
+                rgn._lastInline = nil
+                EllesmereUI.RegisterWidgetRefresh(cbDDRefresh)
+                -- The checklist has no disabled state of its own: grey it and
+                -- block clicks on a vertical bar (the row label explains).
+                local function ApplyCapsDisabled()
+                    local off = C.Vertical()
+                    cbDD:SetAlpha(off and 0.3 or 1)
+                    cbDD:EnableMouse(not off)
+                end
+                ApplyCapsDisabled()
+                EllesmereUI.RegisterWidgetRefresh(ApplyCapsDisabled)
             end
-            ApplyCapsDisabled()
-            EllesmereUI.RegisterWidgetRefresh(ApplyCapsDisabled)
 
             local rows = {}
             if not C.stock then
@@ -512,18 +532,14 @@ initFrame:SetScript("OnEvent", function(self)
                     order[#order + 1] = "forever"
                 end
                 rows[#rows + 1] = { type="dropdown", label="Art", values=values, order=order,
-                  tooltip=EllesmereUI.IS_FOREVER
-                      and "Modern shows gryphons or wyverns by faction, Classic the vanilla gryphons, WoW Forever this client's own."
-                      or "Modern shows gryphons or wyverns by faction, Classic the vanilla gryphons.",
                   get=function() return ns.AB_CapsArt(o.key()) end,
                   set=function(v) o.write("endCapArt", v) end }
             end
             rows[#rows + 1] = { type="slider", label="Size", min=50, max=200, step=5,
-              tooltip="Percent of the end caps' normal size.",
               get=function() return ns.AB_CapsVal(o.key(), "endCapScale") or 100 end,
               set=function(v) o.write("endCapScale", v) end }
             rows[#rows + 1] = { type="slider", label="X Offset", min=-100, max=100, step=1,
-              tooltip="Positive values move both end caps away from the bar.",
+              tooltip="Positive values move both end caps outward.",
               get=function() return ns.AB_CapsVal(o.key(), "endCapOffsetX") or 0 end,
               set=function(v) o.write("endCapOffsetX", v) end }
             rows[#rows + 1] = { type="slider", label="Y Offset", min=-100, max=100, step=1,
@@ -541,6 +557,7 @@ initFrame:SetScript("OnEvent", function(self)
                 rawTooltip = true,
                 rows = rows,
             })
+            if EllesmereUI._prebuilding then return end
 
             if o.syncKeys then
                 EllesmereUI.BuildSyncIcon({
@@ -751,6 +768,8 @@ initFrame:SetScript("OnEvent", function(self)
                 barLabels, barOrder,
                 function() return SelectedKey() end,
                 function(v)
+                    -- Rows edit the selected bar: undo steps of another bar end here.
+                    if v ~= _selectedBarKey then EllesmereUI._UndoWipe() end
                     _selectedBarKey = v
                     -- Always force a full rebuild: visibility-only bars and StanceBar share visOnly/dataBar flags, so a conditional misses transitions.
                     -- The rebuild builds this header as well (BuildBarDisplayPage sets it), so no header is built here first.
@@ -848,6 +867,10 @@ initFrame:SetScript("OnEvent", function(self)
         -------------------------------------------------------------------
         y = BuildSharedBarSettings(parent, y)
 
+        -- ACTION BAR SPELLS, the last section: built only while the profile has
+        -- bar spells for this character (ActionBars_Options\BarSpells_Options.lua).
+        if ns.ABO_BuildBarSpells then y = ns.ABO_BuildBarSpells(parent, y) end
+
         return math.abs(y)
     end
 
@@ -930,6 +953,12 @@ initFrame:SetScript("OnEvent", function(self)
         end,
         onPageCacheRestore = function(pageName)
             if pageName == PAGE_DISPLAY then
+                -- The ACTION BAR SPELLS section no longer matches the profile (a
+                -- spec change behind the kept page): build the page again a frame
+                -- later, once the page switch is done.
+                if ns.ABO_BarSpellsStale and ns.ABO_BarSpellsStale() then
+                    C_Timer.After(0, BarSpellsRecheck)
+                end
                 UpdatePreview()
                 ShowEditOverlay(SelectedKey())
                 local dismissed = IsPreviewHintDismissed()
@@ -969,7 +998,7 @@ initFrame:SetScript("OnEvent", function(self)
             if EAB.db and EAB.db.sv then
                 EAB.db.sv._capturedOnce_EAB = nil
             end
-            -- No reload here: Reset EUI Module Settings reloads after this returns.
+            -- No reload here: the Reset Settings tab reloads after this returns.
         end,
     })
 end)

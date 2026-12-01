@@ -89,6 +89,13 @@ local function ForeverCatalogue()
                 -- Regrowth (rank 2 primary: retail curates rank 1 unchecked)
                 [8938] = { class = "DRUID", alts = { 8936, 8939, 8940, 8941, 9750, 9856, 9857,
                     9858 } },
+                -- Riptide (ranks 1 to 3; the heal over time lands under the rank's
+                -- own id)
+                [408521] = { class = "SHAMAN", alts = { 1239242, 1239243 } },
+                -- Light's Vigil (the cast is a dummy; the buff lands as 1310909 /
+                -- 1311593 / 1311597 for ranks 1 to 3)
+                [1310909] = { class = "PALADIN", alts = { 1311593, 1311597 } },
+                [1328548] = { class = "PALADIN" },  -- Oath of Light
             },
             offensive = {
                 [1719] = { class = "WARRIOR" },  -- Recklessness
@@ -574,29 +581,39 @@ EllesmereUI.BUFF_PRESET_OTHER_FILTERS = OTHER.filters
 -- whose (localized) names cover every rank and the group version; single /
 -- group = the trainable ranks of the buff and of its group version, lowest
 -- first; ids = every spell that applies it (ranks, group version, NPC and
--- item casts, i.e. every spell of those names on the client). Built on WoW
--- Forever only.
+-- item casts, i.e. every spell of those names on the client). A family may
+-- also carry amounts (what each trainable rank gives of its stat), stronger
+-- (other buffs of that stat which the game does not let a weaker rank
+-- replace: spell -> what it gives) and beneficiaries (the classes the buff
+-- serves; a family without it serves everyone). Built on WoW Forever only.
 if EllesmereUI.IS_FOREVER == true then
-    EllesmereUI.FOREVER_PALADIN_AURA_RANKS = {
-        { 19891, 19899, 19900 },  -- Fire Resistance Aura
-        { 19888, 19897, 19898 },  -- Frost Resistance Aura
-        { 19876, 19895, 19896 },  -- Shadow Resistance Aura
-        { 19746 },  -- Concentration Aura
-        { 7294, 10298, 10299, 10300, 10301 },  -- Retribution Aura
-        { 465, 10290, 643, 10291, 1032, 10292, 10293 },  -- Devotion Aura
-    }
+    -- Every class with a mana bar there, hunters included: the classes Arcane
+    -- Intellect and Divine Spirit serve. One table, read by both families.
+    local MANA_USERS = { DRUID = true, HUNTER = true, MAGE = true, PALADIN = true, PRIEST = true,
+        SHAMAN = true, WARLOCK = true }
     EllesmereUI.FOREVER_BUFF_FAMILIES = {
         fort = { names = { 1243, 21562 },
             single = { 1243, 1244, 1245, 2791, 10937, 10938 }, group = { 21562, 21564 },
             ids = { 1243, 1244, 1245, 2791, 10937, 10938, 10939, 10940, 13864, 23947, 23948,
-                    21562, 21564, 450086 } },
+                    21562, 21564, 450086 },
+            amounts = { [1243] = 4, [1244] = 10, [1245] = 26, [2791] = 42, [10937] = 56, [10938] = 70,
+                        [13864] = 3, [23947] = 43, [23948] = 54, [21562] = 56, [21564] = 70, [450086] = 43 } },
         mark = { names = { 1126, 21849 },
             single = { 1126, 5232, 6756, 5234, 8907, 9884, 9885 }, group = { 21849, 21850 },
             ids = { 1126, 5232, 5234, 5286, 5287, 6756, 8907, 8908, 9884, 9885, 16878, 24752,
                     364163, 1291335, 1310503, 21849, 21850 } },
         spirit = { names = { 14752, 27681 },
             single = { 14752, 14818, 14819, 27841 }, group = { 27681 },
-            ids = { 14752, 14818, 14819, 16875, 27841, 27681 } },
+            ids = { 14752, 14818, 14819, 16875, 27841, 27681 },
+            amounts = { [14752] = 17, [14818] = 23, [14819] = 33, [16875] = 40, [27841] = 40, [27681] = 40 },
+            -- Spirit regenerates mana: mana users only.
+            beneficiaries = MANA_USERS },
+        -- The four spells that give the resistance (the potions' shadow absorbs
+        -- are left out of ids). Presence is read by name, so a potion's absorb
+        -- of the same name still reads as this buff: a known limit.
+        shadowprot = { names = { 976, 27683 },
+            single = { 976, 10957, 10958 }, group = { 27683 },
+            ids = { 976, 10957, 10958, 27683 } },
         thorns = { names = { 467 },
             single = { 467, 782, 1075, 8914, 9756, 9910 }, group = {},
             ids = { 467, 782, 1075, 8914, 9756, 9910, 15438, 16877, 21335, 21337, 22128, 22351, 22696,
@@ -617,18 +634,82 @@ if EllesmereUI.IS_FOREVER == true then
         salvation = { names = { 1038, 25895 },
             single = { 1038 }, group = { 25895 },
             ids = { 1038, 1912, 25895 } },
-        -- beneficiaries: the classes the buff serves (every mana user,
-        -- hunters included); a family without it serves everyone.
         ai = { names = { 1459, 23028 },
             single = { 1459, 1460, 1461, 10156, 10157 }, group = { 23028 },
             ids = { 1459, 1460, 1461, 10156, 10157, 13326, 16876, 364161, 23028 },
-            beneficiaries = { DRUID = true, HUNTER = true, MAGE = true, PALADIN = true, PRIEST = true,
-                SHAMAN = true, WARLOCK = true } },
+            -- Intellect per rank, and the Elixir of Greater Intellect's buff.
+            amounts = { [1459] = 2, [1460] = 7, [1461] = 15, [10156] = 22, [10157] = 31, [23028] = 31 },
+            stronger = { [11396] = 25 },
+            beneficiaries = MANA_USERS },
         bshout = { names = { 6673 },
             single = { 6673, 5242, 6192, 11549, 11550, 11551, 25289 }, group = {},
             ids = { 6673, 5242, 6192, 11549, 11550, 11551, 25289, 9128, 24438, 25101, 26043, 26099,
                     27578 } },
     }
+end
+
+-- Whether a unit carries a buff of a WoW Forever buff family (an entry of
+-- FOREVER_BUFF_FAMILIES, or a table with its names list): the aura's data,
+-- false while none is up, nil while the answer cannot be read. The family's
+-- names are asked (one or two lookups cover every rank and the group
+-- version, other casters' included). While a name has not loaded the list
+-- is read again on the next call, and a unit that no loaded name finds a
+-- buff on reads unknown: the buff could be up under the missing name. A unit
+-- without the buff still counts as having it while it carries one of the
+-- family's stronger buffs that gives more than the best rank the player
+-- knows: the game refuses that cast, so there is nothing to remind (that
+-- buff's aura is returned; a player who knows no rank is never answered this
+-- way, and a stronger buff that cannot be read counts as not there). Under
+-- the game's aura restriction a caller reads a family only while none of its
+-- ranks is secret. Defined on every client (the modules list it in their
+-- stale-parent guards); only WoW Forever calls it.
+local famNames = {}  -- family -> its localized names; done once every one has loaded
+local bestAt, bestVal = {}, {}  -- family -> the frame its best known amount was read in, and that amount
+local function BestAmount(fam)
+    local now = GetTime()
+    if bestAt[fam] ~= now then
+        bestAt[fam] = now
+        local best
+        for id, amount in pairs(fam.amounts) do
+            if (not best or amount > best) and C_SpellBook.IsSpellKnown(id) then best = amount end
+        end
+        bestVal[fam] = best
+    end
+    return bestVal[fam]
+end
+local function FamilyNames(fam)
+    local list = famNames[fam]
+    if list and list.done then return list end
+    if not list then list = {}; famNames[fam] = list end
+    local src, n = fam.names, 0
+    for i = 1, #src do
+        local name = C_Spell.GetSpellName(src[i])
+        if name then n = n + 1; list[n] = name end
+    end
+    list.done = (n == #src) or nil
+    return list
+end
+function EllesmereUI.ForeverFamilyAura(unit, fam)
+    local names = FamilyNames(fam)
+    local byName = C_UnitAuras.GetAuraDataBySpellName
+    for n = 1, #names do
+        local ok, aura = pcall(byName, unit, names[n], "HELPFUL")
+        if not ok or issecretvalue(aura) then return nil end
+        if aura then return aura end
+    end
+    if not names.done then return nil end
+    local stronger = fam.stronger
+    local best = stronger and BestAmount(fam)
+    if best then
+        local byID = C_UnitAuras.GetUnitAuraBySpellID
+        for id, amount in pairs(stronger) do
+            if amount > best then
+                local ok, aura = pcall(byID, unit, id)
+                if ok and aura and not issecretvalue(aura) then return aura end
+            end
+        end
+    end
+    return false
 end
 
 -- WoW Forever on-next-swing attacks per class (base spell IDs; every rank
@@ -641,6 +722,54 @@ if EllesmereUI.IS_FOREVER == true then
         DRUID   = { 6807 },     -- Maul
         HUNTER  = { 2973 },     -- Raptor Strike
     }
+end
+
+-- The one lookup of those attacks for the readers that need one (the Swing
+-- Timer swipes on Cooldown Manager icons and on action buttons, the Bar Glows
+-- swing window). Defined on every client (no attack off WoW Forever), so a
+-- module's stale-parent guard can list it.
+--   EllesmereUI.ForeverNextSwingNames() -> the player class's attack names,
+--     nil while a name has not loaded (asked again on the next call), false
+--     for a class with none. The list is shared: never modify it.
+--   EllesmereUI.ForeverNextSwingOf(spellID) -> the swing type the spell rides
+--     (Enum.PlayerSwingType.MainHand) when it is one of those attacks, any rank
+--     (matched by name), else false.
+do
+    local names        -- the list; false = none; nil = not built yet
+    local nameSet = {}
+    local bySid = {}   -- [spellID] = swing type, or false
+    local function Names()
+        if names ~= nil then return names end
+        local _, class = UnitClass("player")
+        local ids = EllesmereUI.FOREVER_NEXT_SWING and EllesmereUI.FOREVER_NEXT_SWING[class]
+        if not ids then
+            names = false
+            return false
+        end
+        local list = {}
+        for i = 1, #ids do
+            local n = EllesmereUI.PlainString(C_Spell.GetSpellName(ids[i]))
+            if not n then return nil end
+            list[i] = n
+        end
+        for i = 1, #list do nameSet[list[i]] = true end
+        names = list
+        return list
+    end
+    EllesmereUI.ForeverNextSwingNames = Names
+    function EllesmereUI.ForeverNextSwingOf(sid)
+        if type(sid) ~= "number" or issecretvalue(sid) or sid <= 0 then return false end
+        local s = bySid[sid]
+        if s ~= nil then return s end
+        local list = Names()
+        if list == false then return false end
+        local n = EllesmereUI.PlainString(C_Spell.GetSpellName(sid))
+        -- A name not loaded yet is asked again on the next call.
+        if not (list and n) then return false end
+        s = nameSet[n] and Enum.PlayerSwingType.MainHand or false
+        bySid[sid] = s
+        return s
+    end
 end
 
 -- SEASON UPDATE: a potion tier a new season adds joins its family below.

@@ -148,6 +148,21 @@ function EllesmereUI.RunRegisteredMigrations()
     end
 end
 
+-- A spec's Cooldown Manager data made this session is born in the current
+-- format: it carries every specProfile migration's flag from the start.
+-- Without them the next load would run each conversion of older data on what
+-- the player put in it since (custom buffs on the default Buffs bar, items and
+-- claim markers on buff bars, a Bloodlust preset or Tracking Bar are data
+-- those conversions take out). Returns prof.
+function EllesmereUI.StampSpecProfile(prof)
+    if type(prof) ~= "table" then return prof end
+    local flags = GetFlagTable(prof)
+    for _, spec in ipairs(_migrations) do
+        if spec.scope == "specProfile" then flags[spec.id] = true end
+    end
+    return prof
+end
+
 --------------------------------------------------------------------------------
 --  Registered migrations
 --------------------------------------------------------------------------------
@@ -2411,11 +2426,15 @@ EllesmereUI.RegisterMigration({
         local db = ctx.db
         if db.mailCloseBags == false and db.profiles then
             for _, profData in pairs(db.profiles) do
-                if not profData.addons then profData.addons = {} end
-                local bags = profData.addons.EllesmereUIBags
-                if not bags then bags = {}; profData.addons.EllesmereUIBags = bags end
-                if not bags.bagAutoCloseWindows then bags.bagAutoCloseWindows = {} end
-                bags.bagAutoCloseWindows.mail = false
+                -- Skip empty/stub profiles: bags_hide_pinned_existing_off_v1 reads
+                -- any addons entry as an existing user's profile.
+                if type(profData) == "table" and type(profData.addons) == "table"
+                   and next(profData.addons) then
+                    local bags = profData.addons.EllesmereUIBags
+                    if not bags then bags = {}; profData.addons.EllesmereUIBags = bags end
+                    if not bags.bagAutoCloseWindows then bags.bagAutoCloseWindows = {} end
+                    bags.bagAutoCloseWindows.mail = false
+                end
             end
         end
         db.mailCloseBags = nil
@@ -2473,6 +2492,63 @@ EllesmereUI.RegisterMigration({
                 end
                 if bags.bagShowRecentItems == nil then bags.bagShowRecentItems = true end
                 if bags.bagDefaultBagType == nil then bags.bagDefaultBagType = "all" end
+            end
+        end
+    end,
+})
+end
+
+-- Chat's sidebar icons: fresh installs and future profiles start with Friends,
+-- Copy Chat, M+ Portals (retail) or Durability (WoW Forever) and Chat Menu;
+-- every already-existing profile keeps Settings on and Chat Menu off, and on
+-- WoW Forever Durability off, unless its user had changed them.
+EllesmereUI.RegisterMigration({
+    id          = "chat_sidebar_icon_defaults_existing_v1",
+    scope       = "global",
+    description = "Pin Chat's Settings icon ON and Chat Menu icon OFF (and on WoW Forever the Durability icon OFF) for existing profiles; fresh installs and future profiles inherit the new sidebar icon defaults.",
+    body = function(ctx)
+        local db = ctx.db
+        if not db or not db.profiles then return end
+        local forever = EllesmereUI.IS_FOREVER == true
+        for _, profData in pairs(db.profiles) do
+            if type(profData) == "table" and type(profData.addons) == "table"
+               and next(profData.addons) then
+                local mod = profData.addons.EllesmereUIChat
+                if type(mod) ~= "table" then
+                    mod = {}
+                    profData.addons.EllesmereUIChat = mod
+                end
+                if type(mod.chat) ~= "table" then mod.chat = {} end
+                local chat = mod.chat
+                if chat.showSettings == nil then chat.showSettings = true end
+                if chat.showChatMenu == nil then chat.showChatMenu = false end
+                if forever and chat.showDurability == nil then chat.showDurability = false end
+            end
+        end
+    end,
+})
+
+-- WoW Forever: Raid & Party Frames' Heal Prediction is on for fresh installs and
+-- future profiles; every already-existing profile keeps it off unless its user
+-- had turned it on. Registered on the Forever client only, the one whose
+-- default changed.
+if EllesmereUI.IS_FOREVER == true then
+EllesmereUI.RegisterMigration({
+    id          = "rf_heal_prediction_forever_existing_v1",
+    scope       = "global",
+    description = "Pin Raid & Party Frames' Heal Prediction OFF for existing WoW Forever profiles; fresh installs and future profiles inherit the new ON default.",
+    body = function(ctx)
+        local db = ctx.db
+        if not db or not db.profiles then return end
+        for _, profData in pairs(db.profiles) do
+            if type(profData) == "table" and type(profData.addons) == "table"
+               and next(profData.addons) then
+                local rf = profData.addons.EllesmereUIRaidFrames
+                if type(rf) ~= "table" then
+                    rf = {}
+                    profData.addons.EllesmereUIRaidFrames = rf
+                end
+                if rf.healPrediction == nil then rf.healPrediction = false end
             end
         end
     end,
@@ -2723,7 +2799,7 @@ EllesmereUI.RegisterMigration({
 EllesmereUI.RegisterMigration({
     id          = "global_colors_per_profile_seed_v1",
     scope       = "global",
-    description = "Seed every profile's customColors from the global table for the opt-in per-profile colours mode.",
+    description = "Seed every profile's customColors from the global table for the opt-in per-profile colors mode.",
     body        = function(ctx)
         local db = ctx.db
         if not db or type(db.customColors) ~= "table" or type(db.profiles) ~= "table" then return end
@@ -3490,6 +3566,182 @@ EllesmereUI.RegisterMigration({
     end,
 })
 
+-- Loot Roll Frame: a rolled row used to stay for its result only while Show
+-- Winner or Show Roll List was on. Hide Row decides that now, and stays
+-- until the roll ends by default. A profile with both results off keeps its
+-- rows hiding as soon as you pick. GLOBAL with per-profile stamps: the
+-- default After the Roll Ends is stripped at logout, so a profile run later
+-- (a fresh install's first one) would read a deliberate choice as unset. A
+-- fresh install stamps and never runs it. Nor does a profile imported
+-- later: an older string with both results off gets After the Roll Ends.
+EllesmereUI.RegisterMigration({
+    id          = "qol_loot_rolls_hide_row_v1",
+    scope       = "global",
+    description = "Set the Loot Roll Frame's Hide Row to On Any Pick where Show Winner and Show Roll List are both off, so rolled rows still hide at once.",
+    body        = function(ctx)
+        local ID = "qol_loot_rolls_hide_row_v1"
+        local db = ctx.db
+        if not (db and type(db.profiles) == "table" and next(db.profiles)) then return end
+        for _, profData in pairs(db.profiles) do
+            if type(profData) == "table" then
+                local stamps = profData._migrations
+                if type(stamps) ~= "table" then
+                    stamps = {}
+                    profData._migrations = stamps
+                end
+                if not stamps[ID] then
+                    local qol = type(profData.addons) == "table" and profData.addons.EllesmereUIQoL
+                    local lr = type(qol) == "table" and qol.lootRolls
+                    if type(lr) == "table" and lr.hideRow == nil
+                       and lr.showWinner == false and lr.showRollList == false then
+                        lr.hideRow = "pick"
+                    end
+                    stamps[ID] = true
+                end
+            end
+        end
+    end,
+})
+
+--------------------------------------------------------------------------------
+--  AuraBuff Reminders: Talent Reminders are kept per spec (owner 2026-11-17).
+--  A reminder that names its class but no spec (a class-tree talent, or one
+--  saved before its tree was known) applied to every spec of its class:
+--  SplitTalentReminders puts one copy per retail spec of that class in its
+--  place, so every spec keeps the reminder it had. A copy the list already
+--  holds (same spec, talent, zones and Not Needed choice) is not added twice.
+--  A reminder with no class (saved before reminders knew their class) stays:
+--  the runtime names its class once a character knows the talent, then splits
+--  it. Copies carry talentSource = "spec", which an older version reads too.
+--  Static spec data only (EllesmereUI._SPEC_DATA): migrations run before the
+--  game's spec APIs can be trusted. Called by the migration below and by the
+--  Talent Reminders runtime (listed in the AuraBuff Reminders guard).
+--------------------------------------------------------------------------------
+do
+    local specsOf
+    local function SpecsOf(class)
+        if not specsOf then
+            specsOf = {}
+            for _, c in ipairs(EllesmereUI._SPEC_DATA or {}) do
+                local ids = {}
+                for j = 1, #c.specs do ids[j] = c.specs[j].id end
+                specsOf[c.class] = ids
+            end
+        end
+        return specsOf[class]
+    end
+
+    -- A set's keys, sorted and joined (an activity set of a reminder).
+    local function SetText(set)
+        local ks = {}
+        if type(set) == "table" then
+            for k, v in pairs(set) do
+                if v then ks[#ks + 1] = tostring(k) end
+            end
+        end
+        table.sort(ks)
+        return table.concat(ks, ",")
+    end
+    local function CopySet(set)
+        local c = {}
+        for k, v in pairs(set) do c[k] = v end
+        return c
+    end
+
+    -- A reminder's identity for one spec: talent, zones (in any order), its
+    -- activities, and where its Not Needed reminder shows (the old checkbox
+    -- read as the runtime does, or its activities).
+    local function Key(r, specID)
+        local zs = {}
+        if type(r.zoneNames) == "table" and #r.zoneNames > 0 then
+            for i = 1, #r.zoneNames do zs[i] = tostring(r.zoneNames[i]) end
+        elseif r.zoneName then
+            zs[1] = tostring(r.zoneName)
+        end
+        table.sort(zs)
+        local mode = r.notNeededMode or (r.showNotNeeded and "season" or "never")
+        return tostring(specID) .. "|" .. tostring(r.spellID) .. "|" .. tostring(mode) .. "|" .. table.concat(zs, ",")
+            .. "|" .. SetText(r.acts) .. "|" .. SetText(r.notNeededActs)
+    end
+
+    --- Splits every class-wide reminder of `list` in place into one reminder
+    --- per spec of its class. Returns true when the list changed.
+    function EllesmereUI.SplitTalentReminders(list)
+        if type(list) ~= "table" then return false end
+        local seen = {}
+        for _, r in ipairs(list) do
+            if type(r) == "table" and r.specID then seen[Key(r, r.specID)] = true end
+        end
+        local out, changed = {}, false
+        for _, r in ipairs(list) do
+            local specs = type(r) == "table" and r.specID == nil and type(r.class) == "string" and SpecsOf(r.class)
+            if specs and #specs > 0 then
+                changed = true
+                for _, specID in ipairs(specs) do
+                    local k = Key(r, specID)
+                    if not seen[k] then
+                        seen[k] = true
+                        local c = {}
+                        for f, v in pairs(r) do c[f] = v end
+                        if type(r.zoneNames) == "table" then
+                            local zs = {}
+                            for i = 1, #r.zoneNames do zs[i] = r.zoneNames[i] end
+                            c.zoneNames = zs
+                        end
+                        -- Each copy its own sets: an edit of one spec's reminder
+                        -- must not change another's.
+                        if type(r.acts) == "table" then c.acts = CopySet(r.acts) end
+                        if type(r.notNeededActs) == "table" then c.notNeededActs = CopySet(r.notNeededActs) end
+                        c.specID = specID
+                        c.talentSource = "spec"
+                        out[#out + 1] = c
+                    end
+                end
+            else
+                out[#out + 1] = r
+            end
+        end
+        if changed then
+            for i = #list, 1, -1 do list[i] = nil end
+            for i = 1, #out do list[i] = out[i] end
+        end
+        return changed
+    end
+end
+
+EllesmereUI.RegisterMigration({
+    id          = "abr_talent_reminders_per_spec_v1",
+    scope       = "profile",
+    description = "AuraBuff Reminders: every Talent Reminder saved for a whole class becomes one reminder per spec of that class, so each spec keeps what it had (owner 2026-11-17).",
+    body = function(ctx)
+        -- Idempotent: a split list holds no class-wide reminder.
+        local abr = ctx.profile.addons and ctx.profile.addons.EllesmereUIAuraBuffReminders
+        if type(abr) ~= "table" then return end
+        EllesmereUI.SplitTalentReminders(abr.talentReminders)
+    end,
+})
+
+-- WoW Forever Self Buffs got their own Where to Show, sound and imbue toggle, seeded from the shared ones.
+-- Once only: data that already has selfWhereToShow was split, by this or by the page (its Where to Show
+-- dropdown writes it on build), so a re-run (an imported string without ABR data replaces the stamps) or a
+-- first-session edit is never overwritten.
+if EllesmereUI.IS_FOREVER == true then
+EllesmereUI.RegisterMigration({
+    id          = "abr_forever_self_buffs_split_v1",
+    scope       = "profile",
+    description = "AuraBuff Reminders (WoW Forever): Self Buffs start with the Where to Show and sound the Forever section had, and Weapon Imbues with its weapon toggle.",
+    body = function(ctx)
+        local abr = ctx.profile.addons and ctx.profile.addons.EllesmereUIAuraBuffReminders
+        local fo = type(abr) == "table" and abr.forever
+        if type(fo) ~= "table" then return end
+        if fo.selfWhereToShow ~= nil then return end
+        fo.selfWhereToShow = type(fo.whereToShow) == "table" and CopyTable(fo.whereToShow) or {}
+        if fo.selfSound == nil then fo.selfSound = fo.sectionSound end
+        if fo.weaponImbue == nil then fo.weaponImbue = fo.weapon == true end
+    end,
+})
+end
+
 local migrationFrame = CreateFrame("Frame")
 migrationFrame:RegisterEvent("ADDON_LOADED")
 migrationFrame:SetScript("OnEvent", function(self, event, addonName)
@@ -3997,6 +4249,119 @@ EllesmereUI.RegisterMigration({
     end,
 })
 
+-- Per-character stores, each its own map of characters, fold into one roster:
+-- EllesmereUIDB.chars[guid][field]. A GUID key moves as is; a name key
+-- ("Name-Realm", "Name - Realm") moves as "Name-Realm" and EllesmereUI.Chars()
+-- ties it to the GUID when that character next logs in. A field the roster
+-- already holds wins. get turns a store's entry into the field's value. Then
+-- who each character is (name, realm, class, ...) moves out of the feature
+-- tables that kept a copy onto the entry itself (EllesmereUI.lua writes it
+-- from then on); the Mail card's roster entry was only that, so it goes.
+-- An older build's realm is its RealmGroupName already: realm, or ruleset.
+local CHAR_ROSTER_STORES = {
+    { "lastSpecByChar",       "lastSpec" },
+    { "qolUpgradeCalcChars",  "upgradeCalc", function(v) return type(v) == "table" and v.upgradeCalc or nil end },
+    { "xpBarChars",           "xpBar" },
+    { "timePlayedChars",      "timePlayed" },
+    { "travelHearths",        "travelHearth" },
+    { "questWatchChars",      "questWatch" },
+    { "questTrackerChars",    "questTracker" },
+    { "mailAltRoster",        "mailAlt" },
+    { "mailAltHidden",        "mailAltHidden" },
+    { "raidHoroscope",        "horoscope" },
+    { "cdmCachedBarSizes",    "cdmBarSizes" },
+    { "cdmRepopulatePending", "cdmRepopulatePending" },
+    { "cdmRepopulateDone",    "cdmRepopulateDone" },
+    { "bagCurrencyByChar",    "bagCurrency" },
+    { "bagPinnedByChar",      "bagPinned" },
+    { "mageArmorByChar",      "mageArmor" },
+    { "classBuffByChar",      "classBuff" },
+    { "spellUprankChars",     "spellUprank" },
+    { "lootFeedHistory",      "lootFeedHistory" },
+}
+
+local CHAR_IDENTITY = { "name", "realm", "realmKey", "class", "race", "level", "faction", "seen" }
+-- Sources most complete first; keep: fields the source still needs itself.
+local CHAR_IDENTITY_FROM = {
+    { field = "mailAlt", drop = true },
+    { field = "timePlayed", keep = { level = true } },
+    { field = "gold" },
+    { field = "travelHearth" },
+}
+
+local function LiftIdentity(c)
+    for _, src in ipairs(CHAR_IDENTITY_FROM) do
+        local t = c[src.field]
+        if type(t) == "table" then
+            -- the Mail card kept a WoW Forever surname apart; the roster's name has it
+            if type(t.name) == "string" and type(t.surname) == "string" then
+                t.name, t.surname = t.name .. " " .. t.surname, nil
+            end
+            for _, f in ipairs(CHAR_IDENTITY) do
+                if c[f] == nil then c[f] = t[f] end
+                if not (src.keep and src.keep[f]) then t[f] = nil end
+            end
+            if src.drop then c[src.field] = nil end
+        end
+    end
+    -- WoW Forever mails within a ruleset: its realm is the mail key there
+    if EllesmereUI.IS_FOREVER and c.realmKey == nil then c.realmKey = c.realm end
+end
+
+local function RosterKey(key)
+    if type(key) ~= "string" or key == "Unknown-Unknown" then return nil end
+    local name, realm = key:match("^(.-) %- (.+)$")
+    if name then return name .. "-" .. realm end
+    return key
+end
+
+local function FoldIntoRoster(chars, store, field, get)
+    if type(store) ~= "table" then return end
+    for key, v in pairs(store) do
+        local rk = RosterKey(key)
+        if get then v = get(v) end
+        if rk and v ~= nil then
+            local c = chars[rk]
+            if type(c) ~= "table" then c = {}; chars[rk] = c end
+            if c[field] == nil then c[field] = v end
+        end
+    end
+end
+
+EllesmereUI.RegisterMigration({
+    id          = "char_roster_v1",
+    scope       = "global",
+    description = "Fold every per-character store into EllesmereUIDB.chars[guid].",
+    body        = function(ctx)
+        local db = ctx.db
+        if type(db) ~= "table" then return end
+        local chars = type(db.chars) == "table" and db.chars or {}
+        db.chars = chars
+        for _, s in ipairs(CHAR_ROSTER_STORES) do
+            FoldIntoRoster(chars, db[s[1]], s[2], s[3])
+            db[s[1]] = nil
+        end
+        local gl = db.goldLedger
+        if type(gl) == "table" then
+            FoldIntoRoster(chars, gl.chars, "gold")
+            gl.chars = nil
+        end
+        local pet = db.petSummon
+        if type(pet) == "table" then
+            FoldIntoRoster(chars, pet.chars, "petSummon")
+            pet.chars = nil
+        end
+        local gf = type(db.groupFinderApps) == "table" and db.groupFinderApps.dungeon
+        if type(gf) == "table" then
+            FoldIntoRoster(chars, gf.chars, "groupFinderApps")
+            gf.chars = nil
+        end
+        for _, c in pairs(chars) do
+            if type(c) == "table" then LiftIdentity(c) end
+        end
+    end,
+})
+
 -- The options panel is pinned to physical pixels (baseScale =
 -- GetScreenWidth()/physW), holding a constant physical size that does NOT follow
 -- the UI Scale slider. Fine at 1080p, but above it the same pixel count covers
@@ -4472,8 +4837,8 @@ EllesmereUI.RegisterMigration({
 -- Queued Only / Full) replaces Highlight Queued Attacks, Highlight Active Attack
 -- and Show Shot Pending; Movement Guide (Off / Segments / Wind-Up Bar) replaces
 -- Latency Overlay and Smooth Swing Timing. Only explicit values
--- move (defaults are stripped at logout); the colour keys keep their names, and
--- the latency zone keeps its old red where no colour was stored (GO's default
+-- move (defaults are stripped at logout); the color keys keep their names, and
+-- the latency zone keeps its old red where no color was stored (GO's default
 -- is white). Per profile: no current setting writes the old keys, so a profile
 -- imported later from an older string migrates on its next load.
 EllesmereUI.RegisterMigration({

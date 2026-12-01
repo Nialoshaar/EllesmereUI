@@ -30,6 +30,9 @@ local UpdateReadyCheck, LayoutTopNameBar = I.UpdateReadyCheck, I.LayoutTopNameBa
 
 local db
 I.dbSetters[#I.dbSetters + 1] = function(v) db = v end
+-- Relaxed Animations (EllesmereUI_Motion.lua); nil while the feature is off.
+local M
+EllesmereUI.Motion.setters[#EllesmereUI.Motion.setters + 1] = function(v) M = v end
 
 -------------------------------------------------------------------------------
 --  Extra Frames (raid only): 1:1 duplicates of chosen raid members (Show
@@ -86,7 +89,7 @@ XF.GrowInfo = function(set, s)
         -- the same way). Read raw it would miss every branch below: the left
         -- flip falls through to DOWN and the perpendicular check picks the
         -- RIGHT default by luck.
-        if wrap == "DOWNRIGHT" then wrap = "RIGHT" end
+        if ns._RFIsGridFlow(wrap) then wrap = "RIGHT" end
         if set and set.position == "left" then
             wrap = (wrap == "RIGHT" and "LEFT") or (wrap == "LEFT" and "RIGHT")
                 or (wrap == "DOWN" and "UP") or "DOWN"
@@ -439,7 +442,7 @@ XF.EnsureBuilt = function(count)
                 end -- prediction view-gate else
             elseif event == "UNIT_THREAT_LIST_UPDATE" or event == "UNIT_THREAT_SITUATION_UPDATE" then
                 local d = GetFFD(b)
-                ns.RF_PaintThreat(d, d._isExtra and ns._scaledExtraProxy or ns._scaledProfile, unit)
+                ns.RF_PaintThreat(d, d._isExtra and ns._scaledExtraProxy or ns._scaledProfile, unit, M)
             elseif event == "UNIT_IN_RANGE_UPDATE" then
                 ns._UpdateButtonRange(unit, b)
             elseif event == "UNIT_FLAGS" then

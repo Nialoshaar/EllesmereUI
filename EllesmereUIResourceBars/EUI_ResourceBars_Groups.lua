@@ -680,27 +680,40 @@ function ns.ERB_CastIconFree(cb)
     return (cb.iconSize or 0) > 0 or (cb.iconOffsetX or 0) ~= 0 or (cb.iconOffsetY or 0) ~= 0
 end
 -- Lays out a floating icon (live bar and options preview), or hides its border.
-function ns.ERB_LayoutFreeCastIcon(iconFrame, host, cb, free)
+-- icon: its texture. With the cast bar's Corner Radius (a style that rounds,
+-- a border drawn) it rounds inside its own 1px border
+-- (EllesmereUI.RoundAuraCorners; the state on our iconFrame), and squares
+-- again when it stops floating or the radius goes.
+function ns.ERB_LayoutFreeCastIcon(iconFrame, host, cb, free, icon)
     local P = EllesmereUI.PP
-    if not free then
-        if P.GetBorders(iconFrame) then P.HideBorder(iconFrame) end
+    local radius = 0
+    if free then
+        local size = (cb.iconSize or 0) > 0 and cb.iconSize or cb.height
+        iconFrame:SetSize(size, size)
+        iconFrame:ClearAllPoints()
+        if cb.iconOnRight then
+            iconFrame:SetPoint("LEFT", host, "RIGHT", cb.iconOffsetX or 0, cb.iconOffsetY or 0)
+        else
+            iconFrame:SetPoint("RIGHT", host, "LEFT", cb.iconOffsetX or 0, cb.iconOffsetY or 0)
+        end
+        if (cb.borderSize or 0) > 0 then
+            if not P.GetBorders(iconFrame) then P.CreateBorder(iconFrame, 0, 0, 0, 1, 1) end
+            P.SetBorderColor(iconFrame, ns.ERB_BorderRGBA(cb))
+            P.ShowBorder(iconFrame)
+            radius = cb.cornerRadius or 0
+            if radius > 0 and not EllesmereUI.RoundedStyleOK(cb.borderTexture) then radius = 0 end
+        elseif P.GetBorders(iconFrame) then
+            P.HideBorder(iconFrame)
+        end
+        if icon and (radius > 0 or (iconFrame.auraRound and iconFrame.auraRound.on)) then
+            EllesmereUI.RoundAuraCorners(iconFrame, iconFrame, icon, nil, iconFrame, radius, size, size, "solid")
+        end
         return
     end
-    local size = (cb.iconSize or 0) > 0 and cb.iconSize or cb.height
-    iconFrame:SetSize(size, size)
-    iconFrame:ClearAllPoints()
-    if cb.iconOnRight then
-        iconFrame:SetPoint("LEFT", host, "RIGHT", cb.iconOffsetX or 0, cb.iconOffsetY or 0)
-    else
-        iconFrame:SetPoint("RIGHT", host, "LEFT", cb.iconOffsetX or 0, cb.iconOffsetY or 0)
+    if icon and iconFrame.auraRound and iconFrame.auraRound.on then
+        EllesmereUI.RoundAuraCorners(iconFrame, iconFrame, icon, nil, iconFrame, 0)
     end
-    if (cb.borderSize or 0) > 0 then
-        if not P.GetBorders(iconFrame) then P.CreateBorder(iconFrame, 0, 0, 0, 1, 1) end
-        P.SetBorderColor(iconFrame, cb.borderR or 0, cb.borderG or 0, cb.borderB or 0, cb.borderA or 1)
-        P.ShowBorder(iconFrame)
-    elseif P.GetBorders(iconFrame) then
-        P.HideBorder(iconFrame)
-    end
+    if P.GetBorders(iconFrame) then P.HideBorder(iconFrame) end
 end
 -- Fill art for the current cast kind ("cast" | "channel" | "interrupted").
 -- One field test when the style is off; a memo skips repeat atlas swaps.
@@ -712,6 +725,16 @@ function ns.ERB_SetBlizzCastFill(kind)
     if not atlas then return end
     f._blizzFillKind = kind
     f._bar:GetStatusBarTexture():SetAtlas(atlas)
+end
+-- Blizzard Style frame art reach past the fill (left, right, top), the
+-- spell name's nudge in the text box, the timer's on the bar, and the
+-- spark's extra height, nudge and width; the live bar and the options preview
+-- both seat from here. The numbers are the parent's (EllesmereUI.CastChromeGeom,
+-- shared with Unit Frames): this names the bar's art and the side its icon
+-- sits on. An icon here is always flush against the bar.
+function ns.ERB_CastChromeGeom(cb)
+    if not ns.ERB_CastForever() then return EllesmereUI.CastChromeGeom(false) end
+    return EllesmereUI.CastChromeGeom(true, ns.ERB_CastIconW(cb) > 0 and (cb.iconOnRight and "right" or "left") or nil)
 end
 -- Frame art around the bar plus, under Blizzard Style, the text box under it
 -- (the spell name moves into the box, honouring the Spell Text side and
@@ -748,12 +771,13 @@ function ns.ERB_ApplyBlizzCastChrome(cb, barW)
         tb:Hide()
         return
     end
+    local reachL, reachR, reachT, textY = ns.ERB_CastChromeGeom(cb)
     local frameAtlas = ns.ERB_BlizzAtlas("frame")
     if frameAtlas then
         ns.ERB_StockAtlas(fr, frameAtlas)
         fr:ClearAllPoints()
-        fr:SetPoint("TOPLEFT", clip, "TOPLEFT", -2, 2)
-        fr:SetPoint("BOTTOMRIGHT", clip, "BOTTOMRIGHT", 2, -2)
+        fr:SetPoint("TOPLEFT", clip, "TOPLEFT", -reachL, reachT)
+        fr:SetPoint("BOTTOMRIGHT", clip, "BOTTOMRIGHT", reachR, -2)
         fr:Show()
     else
         fr:Hide()
@@ -767,7 +791,7 @@ function ns.ERB_ApplyBlizzCastChrome(cb, barW)
         tb:Show()
         local nameText = f._nameText
         local side = cb.spellTextSide or "left"
-        local x, y = cb.spellTextX or 0, cb.spellTextY or 0
+        local x, y = cb.spellTextX or 0, (cb.spellTextY or 0) + textY
         nameText:ClearAllPoints()
         if side == "right" then
             nameText:SetJustifyH("RIGHT")

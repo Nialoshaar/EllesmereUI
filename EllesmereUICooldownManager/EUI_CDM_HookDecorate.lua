@@ -22,7 +22,7 @@ local ResolveFrameSpellID, ResolveSpellSettings = I.ResolveFrameSpellID, I.Resol
 local ApplyCdmChargeStyle, ApplyCdmEdge = I.ApplyCdmChargeStyle, I.ApplyCdmEdge
 local ApplyMaxStacksGlow, CdmChargeInfoFor = I.ApplyMaxStacksGlow, I.CdmChargeInfoFor
 local CdmFrameIsActive, CdmStaleLinkedSpell = I.CdmFrameIsActive, I.CdmStaleLinkedSpell
-local EvalMaxStacksFrame = I.EvalMaxStacksFrame
+local EvalMaxStacksFrame, MaxStacksSettingsFor = I.EvalMaxStacksFrame, I.MaxStacksSettingsFor
 local HideBlizzardDecorations = I.HideBlizzardDecorations
 local WatchMaxStacksFrame, ApplyCustomIcon = I.WatchMaxStacksFrame, I.ApplyCustomIcon
 local ApplyOnlyNumbers, ArmCdStateEval = I.ApplyOnlyNumbers, I.ArmCdStateEval
@@ -190,17 +190,23 @@ local function DecorateFrame(frame, barData)
         -- styles, above frame.Cooldown), level-1 behind it. Set BEFORE styling so the
         -- textured backdrop inherits it.
         fd.borderFrame:SetFrameLevel(barData.borderBehind and math.max(0, baseLvl - 1) or (baseLvl + (EllesmereUI._pixelArtBorders[textureKey] and 14 or 13)))
+        -- The bar's border Gradient (ns.CdmBorderGradient) stays through the restyle,
+        -- and a frame this bar took over from another drops that bar's.
+        local brdGrad = ns.CdmBorderGradient(barData)
         EllesmereUI.ApplyBorderStyle(fd.borderFrame,
             brdSize,
             brdR, brdG, brdB, barData.borderA or 1,
             textureKey, barData.borderTextureOffset, barData.borderTextureOffsetY,
             barData.borderTextureShiftX, barData.borderTextureShiftY,
             "cdm", barData.borderThickness or "thin", true,
-            EllesmereUI.BorderPx(barData.borderSizePx, brdSize, textureKey))
+            EllesmereUI.BorderPx(barData.borderSizePx, brdSize, textureKey), brdGrad and true or nil)
         -- ApplyBorderStyle always paints the bar's BASE color, so re-assert the
         -- active-state tint if engaged (fd._activeBorderOn, set by
         -- ApplyActiveOverlays off Blizzard's SetSwipeColor) or a reanchor mid-proc flashes it back to base.
-        if fd._activeBorderOn and EllesmereUI.SetBorderStyleColor then
+        -- Otherwise the base look takes the bar's Gradient when it has one.
+        if brdGrad and not fd._activeBorderOn then
+            ns.CdmPaintBorderGradient(fd.borderFrame, barData, brdR, brdG, brdB, barData.borderA or 1)
+        elseif fd._activeBorderOn and EllesmereUI.SetBorderStyleColor then
             local fcA = _ecmeFC[frame]
             local sidA, bkA = fcA and fcA.spellID, fcA and fcA.barKey
             local ss = sidA and ResolveSpellSettings(frame, sidA, ns.GetBarSpellData(bkA))
@@ -212,6 +218,10 @@ local function DecorateFrame(frame, barData)
         end
     end
     if fd.glowOverlay then fd.glowOverlay:SetFrameLevel(baseLvl + 16) end
+    -- The Max Charges Glow's own overlay, same level: leveled only when it
+    -- lit, it stayed under the border once the layout raised the icon (an icon
+    -- at bar position 5 or later, lit by the appearance pass before LayoutCDMBar).
+    if fd.maxStacksGlowOverlay then fd.maxStacksGlowOverlay:SetFrameLevel(baseLvl + 16) end
     -- Blackout (solid-fill Cooldown State glow) sits BELOW frame.Cooldown
     -- (icon+14, +13 under a Pixels border), unlike every other glow style on glowOverlay (icon+16): a
     -- fill above it would hide the swipe and countdown. Made by
@@ -374,7 +384,7 @@ local function DecorateFrame(frame, barData)
                 -- buff frame (cast-timer driven): the swipe is the aura DURATION,
                 -- so skip all cd-style logic (Suppress-GCD, active-state) and
                 -- apply only per-spell "Cooldown Swipe Color" (Default = bar's
-                -- swipe colour/black, Class/Custom per settings).
+                -- swipe color/black, Class/Custom per settings).
                 if fd._isBuffViewerFrame or frame._isCustomBuffFrame then
                     fd._isProcessingOverride = true
                     local fcB = _ecmeFC[frame]
@@ -407,6 +417,8 @@ local function DecorateFrame(frame, barData)
                 local sid2 = fc2 and fc2.spellID
                 local bk2 = fc2 and fc2.barKey
                 local bd2 = bk2 and barDataByKey and barDataByKey[bk2]
+                -- CURRENT bar's swipe alpha (see the buff branch above).
+                local swipeAlpha2 = (bd2 and bd2.swipeAlpha) or barData.swipeAlpha or 0.7
                 -- Resolved BEFORE the Suppress GCD block: the per-spell
                 -- suppressGCD flag joins the bar toggle there (pure hoist --
                 -- this resolve always ran once per hook pass, just later).
@@ -524,8 +536,8 @@ local function DecorateFrame(frame, barData)
                     -- (override present, not on its own real CD) this icon has no real
                     -- CD, so the black swipe has no geometry -- until another ability
                     -- pushes a GCD via SetCooldown, whose geometry the PERSISTENT
-                    -- black colour sweeps as a visible bar (SetCooldown changes
-                    -- geometry, not colour, so nothing re-hides it). Paint fully
+                    -- black color sweeps as a visible bar (SetCooldown changes
+                    -- geometry, not color, so nothing re-hides it). Paint fully
                     -- transparent for exactly that case, and also for a plain
                     -- hide-active spell whose swipe color never zeroes out
                     -- (e.g. Prismatic Barrier), which pins fd._hideActiveOverriding
@@ -533,7 +545,7 @@ local function DecorateFrame(frame, barData)
                     -- on Suppress GCD; a spell genuinely on its own real CD keeps
                     -- the black swipe, and a charge proc mid-recharge is carved
                     -- out (its swipe IS the recharge).
-                    local hideActiveAlpha = barData.swipeAlpha or 0.7
+                    local hideActiveAlpha = swipeAlpha2
                     if ((bd2 and bd2.suppressGCD) or (ss2 and ss2.suppressGCD)) and sid2
                        and C_SpellBook and C_SpellBook.FindSpellOverrideByID
                        and C_Spell and C_Spell.GetSpellCooldown then
@@ -573,8 +585,8 @@ local function DecorateFrame(frame, barData)
                             if cc then cr, cg, cb = cc.r, cc.g, cc.b end
                         end
                     end
-                    -- Blizzard Style: the viewer's own active swipe colour
-                    -- unless a per-spell active colour is set.
+                    -- Blizzard Style: the viewer's own active swipe color
+                    -- unless a per-spell active color is set.
                     if fd._blizzArt and not cr and not (ss2 and ss2.activeSwipeR) then
                         cr, cg, cb = 1, 0.95, 0.57
                     end
@@ -588,7 +600,7 @@ local function DecorateFrame(frame, barData)
                 else
                     -- Not active: black swipe.
                     if not _gcdSuppressed then
-                        cd:SetSwipeColor(0, 0, 0, ns.GCDTailAlpha(_gcdChargeTail, barData.swipeAlpha or 0.7))
+                        cd:SetSwipeColor(0, 0, 0, ns.GCDTailAlpha(_gcdChargeTail, swipeAlpha2))
                     end
                     -- Desaturate When Not Active (per-spell). Symmetric, but
                     -- re-saturates only icons WE desaturated (fd._desatNA), so
@@ -641,7 +653,9 @@ local function DecorateFrame(frame, barData)
                 -- Consuming a charge fires this swipe hook, refilling to max
                 -- fires Cooldown:Clear. Register for charge events (the only
                 -- catch for refill-to-max) and eval now so a SPEND is immediate.
-                if ns._cdmAnyMaxStacksGlow and ss2 and ss2.maxStacksGlow and ss2.maxStacksGlow > 0 then
+                -- A custom spell's glow choice lives in its own store, not ss2.
+                local msS = MaxStacksSettingsFor(frame, sid2, nil, ss2 or false)
+                if ns._cdmAnyMaxStacksGlow and msS and msS.maxStacksGlow and msS.maxStacksGlow > 0 then
                     WatchMaxStacksFrame(frame, fd)
                     EvalMaxStacksFrame(frame, fd)
                 elseif fd._maxStacksGlowOn then
@@ -823,11 +837,11 @@ local function DecorateFrame(frame, barData)
                 cd:SetCooldownFromDurationObject(durObj)
                 if staleLink then
                     -- Blizzard's expired branch never calls SetSwipeColor, so the
-                    -- widget still carries whatever colour was painted last. For an
-                    -- aura-tracking icon that is the ACTIVE colour from the aura
+                    -- widget still carries whatever color was painted last. For an
+                    -- aura-tracking icon that is the ACTIVE color from the aura
                     -- window, and it then renders over the cooldown we just armed --
                     -- field-seen as "the swipe was still yellow". Repaint the resting
-                    -- cooldown colour, the same black the SetSwipeColor hook's
+                    -- cooldown color, the same black the SetSwipeColor hook's
                     -- not-active branch uses (the per-spell Cooldown Swipe Color only
                     -- applies to buff-viewer frames, which never reach here).
                     -- This also releases a Suppress-GCD alpha-0 that can be stuck for
@@ -835,7 +849,7 @@ local function DecorateFrame(frame, barData)
                     -- a GCD. Mirrors ReArmChargeRecharge, which repaints for exactly
                     -- this reason on the charge path.
                     -- Gated to the stale case on purpose: the placement-sigil case
-                    -- reaches here with a colour Blizzard has kept current, so it is
+                    -- reaches here with a color Blizzard has kept current, so it is
                     -- left alone. Bar data is resolved LIVE rather than from the
                     -- decorate-time closure, since pooled frames decorate once.
                     local bkS = fc2.barKey
@@ -1036,10 +1050,10 @@ local function DecorateFrame(frame, barData)
                 --
                 -- Black is only unconditionally right on the entry-A path, which by
                 -- definition runs inside the Hide-Active window. Entry B can reach
-                -- an icon whose active state paints a COLOURED swipe, and this write
+                -- an icon whose active state paints a COLORED swipe, and this write
                 -- sits under _isProcessingOverride so the SetSwipeColor hook cannot
-                -- put that colour back -- hence the active check. When the icon is
-                -- active, leaving the colour alone is correct: the next refresh
+                -- put that color back -- hence the active check. When the icon is
+                -- active, leaving the color alone is correct: the next refresh
                 -- repaints it, and the geometry we just armed is what mattered.
                 local bkA = fc2.barKey
                 local bdA = bkA and barDataByKey and barDataByKey[bkA]
@@ -1300,10 +1314,11 @@ local function DecorateFrame(frame, barData)
                 local cse, glow = ns.CdStateOf(ss2, frame)
                 -- The hide effects run as their base mode plus flags
                 -- (ns.CD_STATE_HIDE: Shift Icons, Hidden Until Usable, Hidden
-                -- Outside Form/Stance), so every comparison below is unchanged.
+                -- Until Castable, Hidden Outside Form/Stance), so every
+                -- comparison below is unchanged.
                 local m = cse and ns.CD_STATE_HIDE[cse]
-                local cseShift, cseUsable, cseForm
-                if m then cse, cseShift, cseUsable, cseForm = m.base, m.shift, m.usable, m.form end
+                local cseShift, cseUsable, cseForm, csePower
+                if m then cse, cseShift, cseUsable, cseForm, csePower = m.base, m.shift, m.usable, m.form, m.power end
                 -- Stance Bar (EllesmereUICdmStanceBar.lua): one more hide reason. Alone,
                 -- it runs as Hidden (On CD) with the cooldown never read.
                 local stance = ns.CdmStanceBarOf(ss2, frame)
@@ -1350,12 +1365,13 @@ local function DecorateFrame(frame, barData)
                 if cse == "hiddenOnCD" or cse == "hiddenReady" or cse == "lowerAlphaOnCD" then
                     ArmCdStateEval(frame, fd, cse, cseShift,
                         (ss2 and ss2.cdStateLowerAlpha) or 0.5,
-                        ss2 and ss2.chargeHideUntilSpent, cseUsable, cseForm, stance, stanceOnly)
-                    -- Proc, form and stance bar edges never fire this hook: the watch
-                    -- re-arms on SPELL_UPDATE_USABLE / UPDATE_SHAPESHIFT_FORM /
-                    -- UPDATE_BONUS_ACTIONBAR.
+                        ss2 and ss2.chargeHideUntilSpent, cseUsable, cseForm, stance, stanceOnly, csePower)
+                    -- Proc, form, stance bar and power edges never fire this hook:
+                    -- the watch re-arms on SPELL_UPDATE_USABLE /
+                    -- UPDATE_SHAPESHIFT_FORM / UPDATE_BONUS_ACTIONBAR, and for Hidden
+                    -- Until Castable on the player's power.
                     if cseUsable or cseForm or stance then
-                        ns.WatchCdUsable(frame, cseForm, stance ~= nil, cseUsable)
+                        ns.WatchCdUsable(frame, cseForm, stance ~= nil, cseUsable, csePower)
                     end
                     -- Hidden (CD Ready) on a charge spell also needs the refill-to-max
                     -- edge, which this hook never fires. Registered once per spell

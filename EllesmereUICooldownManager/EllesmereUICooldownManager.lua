@@ -7,7 +7,7 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 --  Does NOT parse secret values works around restricted APIs.
 -------------------------------------------------------------------------------
 local _, ns = ...
-if not (EllesmereUI and EllesmereUI._ModuleNS and EllesmereUI.NewInternals and EllesmereUI.NewCombatQueue and EllesmereUI.SetFramePlacer and EllesmereUI._Pool and EllesmereUI.NewFrameData and EllesmereUI.TalentConditionsHold) then EUI_CLIENT_BLOCKED = true; return end -- stale-parent guard: a partially updated install (old parent, new child) goes dormant via the line-1 failsafe instead of erroring (the loot roll placement uses the parent's frame placer, the hooks file its frame-data constructor, Talent Conditions the parent's talent check)
+if not (EllesmereUI and EllesmereUI._ModuleNS and EllesmereUI.NewInternals and EllesmereUI.NewCombatQueue and EllesmereUI.SetFramePlacer and EllesmereUI._Pool and EllesmereUI.NewFrameData and EllesmereUI.TalentConditionsHold and EllesmereUI.CharData and EllesmereUI.CharEntry and EllesmereUI.IsSecret and EllesmereUI.PlainString and EllesmereUI.ForeverNextSwingOf and EllesmereUI.ForeverNextSwingNames and EllesmereUI.StampSpecProfile and EllesmereUI.MaskRoundedIconLayer and EllesmereUI.Gradient and EllesmereUI.GetBorderGradientPainter and EllesmereUI.CropPercent and EllesmereUI.CropFactor and EllesmereUI.Motion and EllesmereUI.GradientEndColor and EllesmereUI.RoundedArtChanged and EllesmereUI.RoundedArtForget and EllesmereUI.RoundedIcon) then EUI_CLIENT_BLOCKED = true; return end -- stale-parent guard: a partially updated install (old parent, new child) goes dormant via the line-1 failsafe instead of erroring (the loot roll placement uses the parent's frame placer, the hooks file its frame-data constructor, Talent Conditions the parent's talent check; its per-character data is in the parent's roster: CharData, CharEntry; Buff Stacks and the aura icon files read the parent's secret test, IsSecret; the WoW Forever swing readers its PlainString and its attack lookup, ForeverNextSwingOf and ForeverNextSwingNames; a spec's new spell data takes the parent's migration flags, StampSpecProfile; rounded icons and Tracking Bars use its aura corner kit, MaskRoundedIconLayer and the calls that came with it; the Tracking Bars gradients and the bar background Gradient paint through its Gradient; the icon border Gradient through its border gradient painter, GetBorderGradientPainter; the Tracking Bars register for Relaxed Animations with its Motion; the icon border and Tracking Bars border Gradients' End modes resolve through GradientEndColor; a rounded Tracking Bar's icon waits for its art through RoundedArtChanged and RoundedArtForget and is marked as game icon art through RoundedIcon)
 EllesmereUI._ModuleNS["EllesmereUICooldownManager"] = ns  -- LOD options files read this module ns via the registry
 
 -- CPU-attribution shell pool: the engine bills a handler's call tree to the addon
@@ -17,7 +17,7 @@ EllesmereUI._ModuleNS["EllesmereUICooldownManager"] = ns  -- LOD options files r
 -- events/scripts. No release -- throwaways use CreateFrame directly.
 do
     local pool = {}
-    local n = 47 -- keep above every shell this module takes, with spare
+    local n = 52 -- keep above every shell this module takes, with spare (49 call sites)
     for i = 1, n do pool[i] = CreateFrame("Frame") end
     ns.TakeShell = function()
         if n > 0 then
@@ -181,17 +181,11 @@ ns.CDM_SHAPE_EDGE_SCALES = CDM_SHAPES.edgeScales
 -- 0.80, 0.10 texcoord trim per side), so bars that never touch it are unchanged. Only called from
 -- "cropped" branches. do/end + ns functions: no new main-chunk locals.
 do
-    local CROP_DEFAULT_PCT = 10
-    local function CropPercent(bd)
-        local pct = tonumber(bd and bd.iconCropPercent) or CROP_DEFAULT_PCT
-        if pct < 5 then pct = 5 elseif pct > 25 then pct = 25 end
-        return pct
-    end
-    ns.CdmCropPercent = CropPercent
+    local CropPercent, CropFactor = EllesmereUI.CropPercent, EllesmereUI.CropFactor
+    function ns.CdmCropPercent(bd) return CropPercent(bd and bd.iconCropPercent) end
     -- Icon height as a fraction of width.
-    function ns.CdmCropFactor(bd) return 1 - 2 * (CropPercent(bd) / 100) end
+    function ns.CdmCropFactor(bd) return CropFactor(bd and bd.iconCropPercent) end
     -- Vertical texcoord trim per side, added on top of the bar's zoom.
-    function ns.CdmCropTrim(bd) return CropPercent(bd) / 100 end
 end
 
 -- Keybind cache: built once out-of-combat, looked up per tick
@@ -595,35 +589,20 @@ if EllesmereUI.IS_FOREVER then
             break
         end
     end
-
-    -- Keep each Minor potion as the saved key while showing the strongest eligible tier.
-    local healingPotion = {
-        key = "forever_healing_potion",
-        name = "Healing Potion",
-        icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(118)) or 134400,
-        itemID = 118,
-        altItemIDs = { 13446, 3928, 1710, 929, 858 },
-        displayOrder = { 13446, 3928, 1710, 929, 858, 118 },
-        minLevels = { [13446] = 45, [3928] = 35, [1710] = 21, [929] = 12, [858] = 3, [118] = 1 },
+    -- Soulstone's 30 min cooldown is on the stone, not on a spell the warlock knows.
+    CDM_ITEM_PRESETS[#CDM_ITEM_PRESETS + 1] = {
+        key        = "soulstone",
+        name       = "Soulstone",
+        icon       = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(5232)) or 134400,
+        itemID     = 5232,
+        altItemIDs = { 16896, 16895, 16893, 16892 },
     }
-    local manaPotion = {
-        key = "forever_mana_potion",
-        name = "Mana Potion",
-        icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(2455)) or 134400,
-        itemID = 2455,
-        altItemIDs = { 13444, 13443, 6149, 3827, 3385 },
-        displayOrder = { 13444, 13443, 6149, 3827, 3385, 2455 },
-        minLevels = { [13444] = 49, [13443] = 41, [6149] = 31, [3827] = 22, [3385] = 14, [2455] = 5 },
-    }
-    ns.ForeverPotionPresets = { healingPotion, manaPotion }
-    for _, preset in ipairs(ns.ForeverPotionPresets) do
-        CDM_ITEM_PRESETS[#CDM_ITEM_PRESETS + 1] = preset
-    end
 end
 
--- Pandemic Glow is the Anti-Clip Glow (EUI_CDM_ForeverAntiClip.lua) where auras
--- carry no time over on a refresh: WoW Forever. The one gate every reader asks.
-ns.CDM_ANTI_CLIP = EllesmereUI.IS_FOREVER == true
+-- WoW Forever has no Pandemic Glow: its auras carry no time over on a refresh, so
+-- Blizzard's Cooldown Manager opens no pandemic window there. The rows are not built
+-- and nothing draws or hooks for it. The one gate every reader asks.
+ns.CDM_NO_PANDEMIC = EllesmereUI.IS_FOREVER == true
 
 -- Built after the WoW Forever drop, so they describe the presets this client offers.
 do
@@ -696,6 +675,8 @@ local DEFAULTS = {
             -- Off by default: opt-in, and off means the gate in StartNativeGlow
             -- is a single boolean test that never fires.
             glowsOnlyInCombat = false,
+            -- The glow type a new Bar Glow entry starts with (ns.GLOW_STYLES index).
+            defaultBarGlowStyle = 1,
             -- Rotation Assist uses Blizzard's native highlight until the user
             -- explicitly opts into a custom style.
             rotationAssistStyle = "blizzard",

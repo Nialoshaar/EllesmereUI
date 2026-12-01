@@ -120,8 +120,9 @@ if Enum and Enum.BagIndex then
             CHARACTER_BANK_BAGS[#CHARACTER_BANK_BAGS + 1] = Enum.BagIndex[key]
         end
     end
-    -- Warband bank: AccountBankTab_1 through AccountBankTab_5
-    for i = 1, 5 do
+    -- Warband bank: AccountBankTab_1 through _9 (Blizzard's own bank range);
+    -- only the tabs C_Bank reports as bought, with slots, are shown.
+    for i = 1, 9 do
         local key = "AccountBankTab_" .. i
         if Enum.BagIndex[key] then
             WARBAND_BANK_BAGS[#WARBAND_BANK_BAGS + 1] = Enum.BagIndex[key]
@@ -313,6 +314,7 @@ end
 local function UnlockBankSort()
     if not bankSortLocked then return end
     bankSortLocked = false
+    ns.Hold.EndSort("bank")
     sortBtn:EnableMouse(true)
     sortBtn.icon:SetAlpha(0.9)
 end
@@ -329,6 +331,8 @@ sortBtn:SetScript("OnClick", function()
     if bankSortLocked then return end
     PlaySound(SOUNDKIT.UI_BAG_SORTING_01)
     LockBankSort()
+    -- A held layout ends at once (no gaps); no hold until UnlockBankSort
+    if ns.Hold.BeginSort("bank") then EUI_Bank:RefreshBank() end
     -- Bank cleanup is Blizzard's, and it reads the same fill-direction setting
     -- the bags module's MultiBag sort uses. Right-to-left starts at the first
     -- container (our top); clearing it packs items into the last slots instead.
@@ -351,6 +355,7 @@ end)
 
 -- Close button (created after search/sort so it renders on top)
 local close = CreateFrame("Button", nil, header)
+EUI_Bank._closeBtn = close  -- Junk Marker mode lets a click on it through
 close:SetSize(12, 12)
 close:SetPoint("RIGHT", header, "RIGHT", -9, 0)
 close.icon = close:CreateTexture(nil, "OVERLAY")
@@ -463,10 +468,57 @@ if EUI.IS_FOREVER then
         return btn
     end
 
+    -- Buying a bag slot buys the next character tab, and PurchaseBankTab is
+    -- protected: Blizzard's own purchase button, laid over the next slot, takes
+    -- the click and its confirmation does the buying.
+    local buyBtn
+    -- The next slot's price, and whether the player can pay it.
+    local function NextSlotCost()
+        local data = C_Bank.CanPurchaseBankTab(Enum.BankType.Character)
+            and C_Bank.FetchNextPurchasableBankTabData(Enum.BankType.Character)
+        if not data then return nil end
+        return data.tabCost, data.canAfford
+    end
+    local function PlaceBuyButton(slot)
+        if not slot or not NextSlotCost() then
+            if buyBtn then buyBtn:Hide() end
+            return
+        end
+        if not buyBtn then
+            buyBtn = CreateFrame("Button", nil, bagsWin, "BankPanelPurchaseButtonScriptTemplate")
+            buyBtn:SetAttribute("overrideBankType", Enum.BankType.Character)
+            buyBtn:SetScript("OnEnter", function(self)
+                local s = self._slot
+                if not s then return end
+                SetInsetBorderColor(s, 1, 1, 1, 1)
+                local cost, canAfford = NextSlotCost()
+                local text = BANK_BAG_PURCHASE
+                if cost then
+                    -- Red when the player cannot pay it, as Blizzard's bank shows its cost.
+                    local money = GetMoneyString(cost, true)
+                    if canAfford == false then money = EUI.COLOR_CODES.BAD .. money .. "|r" end
+                    text = text .. "\n" .. money
+                end
+                EUI.ShowWidgetTooltip(self, text)
+            end)
+            buyBtn:SetScript("OnLeave", function(self)
+                local s = self._slot
+                if s then SetInsetBorderColor(s, s._bdrR, s._bdrG, s._bdrB, 1) end
+                EUI.HideWidgetTooltip()
+            end)
+        end
+        buyBtn._slot = slot
+        buyBtn:ClearAllPoints()
+        buyBtn:SetAllPoints(slot)
+        buyBtn:SetFrameLevel(slot:GetFrameLevel() + 5)
+        buyBtn:Show()
+    end
+
     RefreshBankBags = function()
         if not bagsWin:IsShown() then return end
         local maxBags = C_Bank.FetchMaxNumBankTabs(Enum.BankType.Character)
         local bought = C_Bank.FetchPurchasedBankTabData(Enum.BankType.Character)
+        local nextSlot
         local z = BP().bagItemIconZoom or 0.08
         local n = 0
         -- Slot 1 is the bank itself; bag slots start at 2.
@@ -475,6 +527,8 @@ if EUI.IS_FOREVER then
             local btn = GetOrCreateBagSlot(n)
             btn.bagSlot = bagSlot
             btn.bought = bought[bagSlot] ~= nil
+            -- Tabs are bought in order: the first slot not bought is the next one.
+            if not btn.bought and not nextSlot then nextSlot = btn end
             local info = btn.bought and C_Container.GetContainerItemInfo(BANK_BAG_SLOTS, bagSlot)
             btn.hasBag = info and true or false
             btn.icon:SetTexCoord(z, 1 - z, z, 1 - z)
@@ -500,6 +554,8 @@ if EUI.IS_FOREVER then
             btn:Show()
         end
         for i = n + 1, #slots do slots[i]:Hide() end
+        -- Until the free base tab is opened, the next tab bought is that one.
+        PlaceBuyButton(nextSlot and nextSlot.bagSlot == #bought + 1 and nextSlot or nil)
         bagsWin:SetSize(math.max(n, 1) * (SLOT_SIZE + SPACING) + 16, SLOT_SIZE + 20)
     end
     bagsWin:SetScript("OnShow", function(self)
@@ -630,7 +686,6 @@ do
     withdrawMoneyBtn:SetPoint("RIGHT", depositMoneyBtn, "LEFT", -8, 0)
 
     local function ShowMoneyPopup(title, onAccept)
-        if not EUI.ShowInputPopup then return end
         EUI:ShowInputPopup({
             title = EllesmereUI.L(title),
             message = EllesmereUI.L("Enter an amount:"),
@@ -645,14 +700,12 @@ do
     end
 
     withdrawMoneyBtn:SetScript("OnClick", function()
-        if not C_Bank or not C_Bank.CanWithdrawMoney then return end
         if not C_Bank.CanWithdrawMoney(Enum.BankType.Account) then return end
         ShowMoneyPopup("Withdraw from Warbank", function(copper)
             C_Bank.WithdrawMoney(Enum.BankType.Account, copper)
         end)
     end)
     depositMoneyBtn:SetScript("OnClick", function()
-        if not C_Bank or not C_Bank.CanDepositMoney then return end
         if not C_Bank.CanDepositMoney(Enum.BankType.Account) then return end
         ShowMoneyPopup("Deposit to Warbank", function(copper)
             C_Bank.DepositMoney(Enum.BankType.Account, copper)
@@ -680,7 +733,6 @@ do
         self._label:SetTextColor(r, g, b, 1)
     end)
     depositItemsBtn:SetScript("OnClick", function(self)
-        if not C_Bank or not C_Bank.AutoDepositItemsIntoBank then return end
         local bankType = self._bankType
         if bankType then
             C_Bank.AutoDepositItemsIntoBank(bankType)
@@ -693,7 +745,9 @@ do
         warbandGold:SetText(FormatGold(GL.WarbandMoney() or 0))
     end
 
-    function EUI_Bank:UpdateDepositButton(isWarband)
+    -- The footer's right side for the view on screen. noTab: the bank has no tab
+    -- yet, so there is nothing to deposit items into.
+    function EUI_Bank:UpdateDepositButton(isWarband, noTab)
         if isWarband then
             depositItemsLabel:SetText(EllesmereUI.L("Deposit Warbound Items"))
             depositItemsBtn._bankType = Enum.BankType.Account
@@ -704,9 +758,24 @@ do
         local r, g, b = GetAccentRGB()
         depositItemsLabel:SetTextColor(r, g, b, 1)
         depositItemsBtn:SetWidth(depositItemsLabel:GetStringWidth() + 16)
-        depositItemsBtn:Show()
-        withdrawMoneyBtn:Show()
-        depositMoneyBtn:Show()
+        depositItemsBtn:SetShown(not noTab and C_Bank.DoesBankTypeSupportAutoDeposit(depositItemsBtn._bankType))
+        -- Warband gold and its buttons only where the client has a usable Warband bank
+        -- (WoW Forever has none); without them the item button takes the right edge.
+        -- Shown, hidden and re-anchored only when that answer changes.
+        local acct = Enum.BankType.Account
+        local moneyOk = (C_Bank.CanViewBank(acct) and C_Bank.DoesBankTypeSupportMoneyTransfer(acct)) and true or false
+        if moneyOk == footer._moneyOk then return end
+        footer._moneyOk = moneyOk
+        withdrawMoneyBtn:SetShown(moneyOk)
+        depositMoneyBtn:SetShown(moneyOk)
+        warbandGold:SetShown(moneyOk)
+        warbandHitbox:SetShown(moneyOk)
+        depositItemsBtn:ClearAllPoints()
+        if moneyOk then
+            depositItemsBtn:SetPoint("RIGHT", withdrawMoneyBtn, "LEFT", -8, 0)
+        else
+            depositItemsBtn:SetPoint("RIGHT", warbandGold, "RIGHT", 0, 0)
+        end
     end
 end
 
@@ -725,10 +794,14 @@ EUI_Bank:SetScript("OnMouseUp", function(self, button)
     if self._moving then
         self:StopMovingOrSizing()
         self._moving = nil
-        -- Save position
-        local point, _, relPoint, x, y = self:GetPoint(1)
-        if point then
-            BP().bankPosition = { point = point, relativePoint = relPoint, x = x, y = y }
+        if ns.WindowCornerOn() then
+            ns.SaveWindowCorner(self, "bankPosition")
+        else
+            -- The point the game left the window on
+            local point, _, relPoint, x, y = self:GetPoint(1)
+            if point then
+                BP().bankPosition = { point = point, relativePoint = relPoint, x = x, y = y }
+            end
         end
     end
 end)
@@ -860,7 +933,7 @@ local function EnsureBankTabConfigFrame()
         btn:SetPoint("TOPLEFT", assignToTabFrame, "TOPLEFT", xOffset, yOffset)
         btn:SetFrameLevel(assignToTabFrame:GetFrameLevel() + 2)
 
-        local box, _, _, cbApply = EUI.BuildCheckboxControl(btn, assignToTabFrame:GetFrameLevel() + 2)
+        local box, _, _, cbApply = EUI.BuildCheckboxControl(btn, assignToTabFrame:GetFrameLevel() + 2, EUI.PP)
         PP.Point(box, "LEFT", btn, "LEFT", 0, 0)
 
         local label = EUI.MakeFont(btn, 14, nil, EUI.TEXT_WHITE.r, EUI.TEXT_WHITE.g, EUI.TEXT_WHITE.b)
@@ -1100,28 +1173,29 @@ end
 -- Sidebar header: "Tabs" label + collapse arrow
 local sidebarHdr, collapseBtn, UpdateBankCollapseArrow = ns.CreateSidebarHeader(sidebar, EllesmereUI.L("Tabs"), "bankSidebarCollapsed")
 
+-- With Anchor to Nearest Corner a window parked on the right keeps its right
+-- edge by its anchor. Without it, a window right of the screen's middle is
+-- shifted by what its right edge moved (nothing when its own anchor held it).
 collapseBtn:SetScript("OnClick", function()
-    -- Determine which edge to preserve based on screen position
-    local center = EUI_Bank:GetCenter()
-    local screenW = UIParent:GetWidth()
-    local onRightSide = center and screenW and (center > screenW / 2)
-    local oldWidth = onRightSide and EUI_Bank:GetWidth() or nil
+    local oldRight
+    if not ns.WindowCornerOn() then
+        local center = EUI_Bank:GetCenter()
+        local screenW = UIParent:GetWidth()
+        if center and screenW and center > screenW / 2 then oldRight = EUI_Bank:GetRight() end
+    end
 
     BP().bankSidebarCollapsed = not BP().bankSidebarCollapsed
     UpdateBankCollapseArrow()
     sidebar:SetWidth(GetBankSidebarContentWidth())
     EUI_Bank:RefreshBank()
 
-    -- Shift frame by width difference to preserve right edge
-    if onRightSide and oldWidth then
-        local newWidth = EUI_Bank:GetWidth()
-        local shift = oldWidth - newWidth
-        if math.abs(shift) > 0.5 then
-            local point, rel, relPoint, x, y = EUI_Bank:GetPoint()
-            EUI_Bank:ClearAllPoints()
-            EUI_Bank:SetPoint(point, rel, relPoint, x + shift, y)
-            BP().bankPosition = { point = point, relativePoint = relPoint, x = x + shift, y = y }
-        end
+    local newRight = oldRight and EUI_Bank:GetRight()
+    if newRight and math.abs(oldRight - newRight) > 0.5 then
+        local shift = oldRight - newRight
+        local point, rel, relPoint, x, y = EUI_Bank:GetPoint()
+        EUI_Bank:ClearAllPoints()
+        EUI_Bank:SetPoint(point, rel, relPoint, x + shift, y)
+        BP().bankPosition = { point = point, relativePoint = relPoint, x = x + shift, y = y }
     end
 end)
 
@@ -1380,7 +1454,8 @@ end
 
 local function ProcessTransfer(srcBag, srcSlot)
     local loc = ItemLocation:CreateFromBagAndSlot(srcBag, srcSlot)
-    if not C_Item.DoesItemExist(loc) or C_Item.IsLocked(loc) then
+    if not C_Item.DoesItemExist(loc) then return true end -- slot emptied, discard
+    if C_Item.IsLocked(loc) then
         return false -- still locked, needs re-queue
     end
     local bank = _G.EUI_BankFrame
@@ -1484,7 +1559,11 @@ end
 
 -- A slot or row skipped in combat is filled by one refresh at combat end
 -- (RefreshBank returns while the bank is closed).
-local function RetryBankRefresh() EUI_Bank:RefreshBank() end
+local function RetryBankRefresh()
+    -- the skipped slots' items: an item-event pass, it may hold
+    if EUI_Bank:IsVisible() then ns.Hold.events.bank = true end
+    EUI_Bank:RefreshBank()
+end
 local function QueueBankRetry()
     ns.CombatQueue.Defer("bankRetry", RetryBankRefresh)
 end
@@ -1527,6 +1606,7 @@ end
 --  List view (bankListView): rows from EllesmereUIBags_List.lua
 -------------------------------------------------------------------------------
 local _bankRows = {}
+EUI_Bank._bankRows = _bankRows  -- mark mode hit-tests the bank's rows too
 
 -- Latched on the first read after the profile loads, like EUI_Bags.IsListMode:
 -- switching needs a reload, so only one bank display builds per session.
@@ -1642,9 +1722,12 @@ end
 -- a block in bands (EllesmereUIBags_Compact.lua), its label in the band above
 -- its first column. Returns the layout, its bottom y, and the px width it
 -- gives the grid (nil for the grid's own; see CompactPack's out.contentW).
+-- Filled in further down (RefreshBank's hold helpers); ToCompactLayout reads its keys
+local BankHold = {}
 local ToCompactLayout
 do
     local size, labelW, labelText, labelEntry = {}, {}, {}, {}
+    local planW  -- the planner's label widths while the hold is on, made on first use
     local out
     -- One label entry per pooled label, built once with every field and reused:
     -- it takes its group's header entry's place in the layout, so the header
@@ -1659,12 +1742,21 @@ do
         ns.CompactHideLabels(pool, 1)
         local n = ns.CompactSegmentLayout(layout, size, labelText, labelEntry)
         local bandH = ns.CompactBandHeight(LABEL_SIZE)
+        local holdKeys = BankHold.on and BankHold.keys
+        if holdKeys and not planW then planW = {} end
         local k = 0
         for g = 1, n do
             local text = labelText[g]
             if text then
                 k = k + 1
                 labelW[g] = ns.CompactMeasureLabel(ns.CompactLabel(pool, k, EUI_Bank), text, LABEL_SIZE)
+                if holdKeys then
+                    -- labelEntry[g] is still the group's header here
+                    local key, Hold = holdKeys[labelEntry[g].headerIdx], ns.Hold
+                    -- "Empty Slots (N)" grows while held: room for the view's slot count, plus a digit
+                    planW[g] = key and Hold.PlanW("bank", key, labelW[g], text, LABEL_SIZE,
+                        key == Hold.EMPTY and BankHold.digits + 1 or nil) or labelW[g]
+                end
                 local le = labelEntries[k]
                 if not le then
                     le = { isHeader = true, compact = true, headerIdx = k,
@@ -1674,9 +1766,10 @@ do
                 labelEntry[g] = le
             else
                 labelW[g] = 0
+                if holdKeys then planW[g] = 0 end
             end
         end
-        local _, _, bottomY = ns.CompactPack(size, labelW, n, columns, bandH, -6, out)
+        local _, _, bottomY = ns.CompactPack(size, holdKeys and planW or labelW, n, columns, bandH, -6, out)
         local cellX, cellY = out.cellX, out.cellY
         local li, ci = 0, 0
         for g = 1, n do
@@ -1834,11 +1927,20 @@ end
 -- single trailing bucket rather than landing under Unknown / Other.
 local function BuildBankBuckets(slotList, mode)
     local byKey, list = {}, {}
+    local setCats = mode == "set" and _G.EUI_CategoryManager:GetCategories()
     for _, s in ipairs(slotList) do
         local link = s._cachedInfo and s._cachedInfo.hyperlink
-        local k, label, isOther
+        local k, label, isOther, icon
         if not link then
             k, label, isOther = EXP_KEY_EMPTY, EllesmereUI.L("Empty Slots"), false
+        elseif setCats then
+            -- Nested set gear: one bucket per set, stamped by BuildCategoryBuckets
+            local sc = s._setIdx and setCats[s._setIdx]
+            if sc then
+                k, label, isOther, icon = s._setIdx, sc.name, false, sc.icon
+            else
+                k, label, isOther = "__other__", EllesmereUI.L("Other"), true
+            end
         elseif mode == "type" then
             k, label, isOther = GetSubTypeBucket(link)
         elseif mode == "slot" then
@@ -1849,7 +1951,7 @@ local function BuildBankBuckets(slotList, mode)
         end
         local b = byKey[k]
         if not b then
-            b = { key = k, label = label, isOther = isOther,
+            b = { key = k, label = label, isOther = isOther, icon = icon,
                   isEmpty = (link == nil), slots = {} }
             byKey[k] = b
             list[#list + 1] = b
@@ -1864,7 +1966,7 @@ local function BuildBankBuckets(slotList, mode)
         if a.isOther ~= b.isOther then return b.isOther end
         if a.isEmpty or a.isOther then return a.label < b.label end
         if mode == "type" then return a.label < b.label end
-        if mode == "slot" then return a.key < b.key end
+        if mode == "slot" or mode == "set" then return a.key < b.key end
         return a.key > b.key   -- expansion: newest first
     end)
     return list
@@ -1887,6 +1989,10 @@ local CATEGORY_DETAIL_MODE = {
 }
 
 local function DetailModeForCategory(cat)
+    -- Nested set gear splits by set, the way the bags nest them
+    if cat and cat.isSetGear and not cat.isEquipSet and _G.EUI_CategoryManager:FoldSetChildren(true) then
+        return "set"
+    end
     return CATEGORY_DETAIL_MODE[cat and cat._defaultName or ""]
 end
 
@@ -1905,9 +2011,21 @@ local function BuildCategoryBuckets(slotList)
     end
     CM:ClassifyAll(items)
     local cats = CM:GetCategories()
+    -- Nested set gear: set items go to Item Set Gear, each stamped with its set
+    local anchorIdx
+    if CM:FoldSetChildren(true) then
+        for i, c in ipairs(cats) do
+            if c.isSetGear and not c.isEquipSet then anchorIdx = i; break end
+        end
+    end
     local byCat = {}
     for _, d in ipairs(items) do
         local ci = d.categoryIndex
+        d._slotRef._setIdx = nil
+        if anchorIdx and ci and cats[ci] and cats[ci].isEquipSet then
+            d._slotRef._setIdx = ci
+            ci = anchorIdx
+        end
         if ci then
             local t = byCat[ci]
             if not t then t = {}; byCat[ci] = t end
@@ -1982,8 +2100,9 @@ local function BuildBankCategoryIndex(tabs, passes)
             local mode = DetailModeForCategory(cb.cat)
             if mode then
                 local bs = BuildBankBuckets(cb.slots, mode)
-                -- A single bucket is the whole category; no point offering it.
-                if #bs > 1 then idx.detailByKey[key] = bs end
+                -- A single bucket is the whole category; no point offering it,
+                -- except a set, which the bags list even when it is the only one.
+                if #bs > 1 or mode == "set" then idx.detailByKey[key] = bs end
             end
         end
     end
@@ -2064,6 +2183,7 @@ local function RefreshBankTextSizes()
         if btn.Count then EllesmereUI.ApplyIconTextFont(btn.Count, GetFont(), countSize, "bags") end
         if btn.ItemLevelText then btn.ItemLevelText:SetFont(GetFont(), ilvlSize, (EllesmereUI.SlugFlag("OUTLINE, SLUG")) or "OUTLINE, SLUG") end
         if btn.BindTypeText then btn.BindTypeText:SetFont(GetFont(), bindTypeSize, (EllesmereUI.SlugFlag("OUTLINE, SLUG")) or "OUTLINE, SLUG") end
+        if btn.SetNameText then btn.SetNameText:SetFont(GetFont(), BP().bagSetNameFontSize or 9, (EllesmereUI.SlugFlag("OUTLINE, SLUG")) or "OUTLINE, SLUG") end
     end
 end
 EUI_Bank.RefreshTextSizes = RefreshBankTextSizes
@@ -2097,9 +2217,7 @@ local _bankGripCfg = {
         UpdateThumb()
     end,
     finish = function() EUI_Bank:RefreshBank() end,
-    savePos = function(left, top)
-        BP().bankPosition = { point = "TOPLEFT", relativePoint = "BOTTOMLEFT", x = left, y = top }
-    end,
+    posKey = "bankPosition",
     reset = function()
         local p = BP()
         p.bankColumns, p.bankHeight, p.bankListWidth = nil, nil, nil
@@ -2146,6 +2264,101 @@ ns.OnSlotMetrics(function(m)
     if RefreshBankBags then RefreshBankBags() end
 end)
 
+-- Keep Layout While Taking Items Out in OneBank / OneWarbank (EUI_Bags_Hold.lua): held groups are
+-- padded with real empty slots, so planner and renderer see ordinary slots; too few release the hold
+do
+    BankHold.on = false             -- this pass records or holds
+    BankHold.held = false           -- this pass holds
+    BankHold.short = false          -- a held group found too few empty slots
+    BankHold.digits = 1             -- digits of the view's slot count
+    local totals                    -- this pass's item totals
+    local levelBuckets, levelKeys   -- depth -> that level's buckets in held order; their group keys
+    local pads, padN, used, groupOut, restOut  -- pad candidates, how many handed out, which; outputs
+
+    -- tabs: the OneBank / OneWarbank view's tabs, else nil. Off without grouping and
+    -- with a search or sidebar selection (filled slots only: nothing to pad with)
+    function BankHold.Pass(tabs, hasSearch)
+        local hold = ns.Hold
+        BankHold.on, BankHold.held = false, false
+        if not hold.On("bank") then hold.BeginPass("bank"); return end
+        local p = BP()
+        if not tabs or hasSearch or _catSel or not (p.bankNestByExpansion or p.bankGroupByCategory) then
+            hold.Release("bank")
+            return
+        end
+        if not totals then
+            totals = {}
+            pads, used, groupOut, restOut = {}, {}, {}, {}
+            levelBuckets, levelKeys = { [0] = {}, {}, {} }, { [0] = {}, {}, {} }
+            BankHold.keys = {}  -- headerIdx -> group key, this pass
+        end
+        BankHold.on = true
+    end
+
+    -- Start of the grouped layout; returns the root key. slotList: every slot of the view
+    function BankHold.Begin(slotList, empties)
+        wipe(totals)
+        for _, sl in ipairs(slotList) do
+            local info = sl._cachedInfo
+            local id = info and info.itemID
+            if id then totals[id] = (totals[id] or 0) + (info.stackCount or 1) end
+        end
+        BankHold.held = ns.Hold.BeginPass("bank", totals)
+        BankHold.short = false
+        local digits, n = 1, #slotList
+        while n >= 10 do digits, n = digits + 1, n / 10 end
+        BankHold.digits = digits
+        wipe(BankHold.keys); wipe(pads); wipe(used)
+        -- pads: slots with no item info at all (a slot without a link is drawn
+        -- from its info, so it cannot stand in for a gap)
+        padN = 0
+        for _, sl in ipairs(empties) do
+            if sl._cachedInfo == nil then pads[#pads + 1] = sl end
+        end
+        return ""
+    end
+
+    -- One level's buckets in held order and their keys, in the arrays of depth (0-2, kept while
+    -- inner levels run). list: read only, nil for a held split without buckets; cats: categories
+    function BankHold.Level(pk, list, depth, cats)
+        local out, keys = ns.Hold.Buckets("bank", pk, list or ns.Hold.NONE, levelBuckets[depth], "slots",
+            cats and "cat" or "key", cats and "_defaultName")
+        local outKeys = levelKeys[depth]
+        for i = #keys + 1, #outKeys do outKeys[i] = nil end
+        for i, key in ipairs(keys) do outKeys[i] = key end
+        return out, outKeys
+    end
+
+    -- One group's slots: its items, then empty slots up to its held cells
+    function BankHold.Group(key, list)
+        local n = #list
+        local cells = ns.Hold.Cells("bank", key, n)
+        if cells <= n then return list end
+        local out = groupOut
+        wipe(out)
+        for i = 1, n do out[i] = list[i] end
+        for i = n + 1, cells do
+            padN = padN + 1
+            local sl = pads[padN]
+            -- too few: RefreshBank releases the hold and lays out again
+            if not sl then BankHold.short = true; break end
+            out[i], used[sl] = sl, true
+        end
+        return out
+    end
+
+    -- The empty slots no group took, in slot order, at "Empty Slots"' held size
+    function BankHold.Rest(empties)
+        local out = restOut
+        wipe(out)
+        for _, sl in ipairs(empties) do
+            if not used[sl] then out[#out + 1] = sl end
+        end
+        if ns.Hold.Cells("bank", ns.Hold.EMPTY, #out) > #out then BankHold.short = true end
+        return out
+    end
+end
+
 local BuildBankSidebar  -- defined further down
 function EUI_Bank:RefreshBank()
     if not EUI_Bank:IsVisible() then return end
@@ -2162,6 +2375,7 @@ function EUI_Bank:RefreshBank()
             -- Still build sidebar so purchase buttons are visible
             BuildBankSidebar()
             if UpdateBaseTabPrompt then UpdateBaseTabPrompt(true) end
+            EUI_Bank:UpdateDepositButton(false, true)
             return
         end
     end
@@ -2255,8 +2469,8 @@ function EUI_Bank:RefreshBank()
     end
 
     -- Header depth: 0 = expansion (or the outermost level in use), 1 = category,
-    -- 2 = the detail split inside a category.
-    local function EmitHeader(label, count, depth)
+    -- 2 = the detail split inside a category. key: the group's hold key; count: items, never pads.
+    local function EmitHeader(label, count, depth, key)
         headerIdx = headerIdx + 1
         local indent = depth * 12
         _layout[#_layout + 1] = {
@@ -2264,10 +2478,12 @@ function EUI_Bank:RefreshBank()
             label = label .. " (" .. count .. ")", name = label,
             x = startX + indent, y = curY, w = gridW - indent,
         }
+        if key then BankHold.keys[headerIdx] = key end
         curY = curY - (depth == 0 and 22 or 18)
     end
 
-    local function EmitSlots(list)
+    local function EmitSlots(list, key)
+        if key then list = BankHold.Group(key, list) end
         for vi, sl in ipairs(list) do
             local col = (vi - 1) % COLUMNS
             local row = math.floor((vi - 1) / COLUMNS)
@@ -2284,9 +2500,24 @@ function EUI_Bank:RefreshBank()
     -- One category, plus its detail split when it has one. A split that yields a
     -- single bucket is collapsed -- "Armor (1) > Chest (1)" is a header for
     -- nothing, and at three levels deep that noise adds up fast.
-    local function LayoutCategoryBucket(cb, depth)
-        EmitHeader(cb.label, #cb.slots, depth)
+    -- key: the category's group key while held; a held split keeps its buckets
+    local function LayoutCategoryBucket(cb, depth, key)
+        EmitHeader(cb.label, #cb.slots, depth, key)
         local mode = DetailModeForCategory(cb.cat)
+        if key then
+            local buckets = mode and BuildBankBuckets(cb.slots, mode)
+            local split = buckets ~= nil and #buckets >= 2
+            if ns.Hold.Mode("bank", key, split) or split then
+                local list, keys = BankHold.Level(key, buckets, depth + 1)
+                for i, b in ipairs(list) do
+                    EmitHeader(b.label, #b.slots, depth + 1, keys[i])
+                    EmitSlots(b.slots, keys[i])
+                end
+            else
+                EmitSlots(cb.slots, key)
+            end
+            return
+        end
         if not mode then
             EmitSlots(cb.slots)
             return
@@ -2303,7 +2534,7 @@ function EUI_Bank:RefreshBank()
     end
 
     -- classified: an already-stamped list to regroup, when the caller has one.
-    local function LayoutCategoryRun(slotList, depth, classified)
+    local function LayoutCategoryRun(slotList, depth, classified, pk)
         local cbs
         if classified then
             cbs = RegroupByCategory(classified, slotList)
@@ -2311,10 +2542,12 @@ function EUI_Bank:RefreshBank()
             cbs = BuildCategoryBuckets(slotList)
         end
         if not cbs then
-            EmitSlots(slotList)
+            EmitSlots(slotList, pk)
             return
         end
-        for _, cb in ipairs(cbs) do LayoutCategoryBucket(cb, depth) end
+        local keys
+        if pk then cbs, keys = BankHold.Level(pk, cbs, depth, true) end
+        for i, cb in ipairs(cbs) do LayoutCategoryBucket(cb, depth, keys and keys[i]) end
     end
 
     -- Grouped layout for OneBank / OneWarbank. Expansion is the outer level when
@@ -2339,23 +2572,31 @@ function EUI_Bank:RefreshBank()
             end
         end
 
+        local hk = BankHold.on and BankHold.Begin(slotList, empties)
         if byExp then
             local classified = byCat and ClassifyOnce(filled) or nil
-            for _, eb in ipairs(BuildBankBuckets(filled, "expansion")) do
-                EmitHeader(eb.label, #eb.slots, 0)
+            local ebs, eks = BuildBankBuckets(filled, "expansion"), nil
+            if hk then ebs, eks = BankHold.Level(hk, ebs, 0) end
+            for i, eb in ipairs(ebs) do
+                local ek = eks and eks[i]
+                EmitHeader(eb.label, #eb.slots, 0, ek)
                 if byCat then
-                    LayoutCategoryRun(eb.slots, 1, classified)
+                    LayoutCategoryRun(eb.slots, 1, classified, ek)
                 else
-                    EmitSlots(eb.slots)
+                    EmitSlots(eb.slots, ek)
                 end
             end
         else
-            LayoutCategoryRun(filled, 0)
+            LayoutCategoryRun(filled, 0, nil, hk)
         end
 
         if #empties > 0 and not BP().bankHideEmptyWhenNested then
-            EmitHeader(EllesmereUI.L("Empty Slots"), #empties, 0)
-            EmitSlots(empties)
+            -- held: the groups' pads may take every empty slot
+            local rest = hk and BankHold.Rest(empties) or empties
+            if #rest > 0 then
+                EmitHeader(EllesmereUI.L("Empty Slots"), #empties, 0, hk and ns.Hold.EMPTY)
+                EmitSlots(rest)
+            end
         end
     end
 
@@ -2480,6 +2721,27 @@ function EUI_Bank:RefreshBank()
         _catIndex = nil
     end
     if _catSel and not _catIndex then _catSel = nil end
+    -- A category that is gone (Delete) or turned off, or a group with no member
+    -- that is on, shows nowhere
+    if _catSel then
+        local CM = _G.EUI_CategoryManager
+        local dc = BP().bagDisabledCategories
+        if _catSel.group then
+            if not CM:FirstOnMember(_catSel.group, dc) then _catSel = nil end
+        else
+            local found
+            for _, c in ipairs(CM:GetCategories()) do
+                if c._defaultName == _catSel.key then found = c; break end
+            end
+            if not found or CM:IsCategoryOff(found, dc) then _catSel = nil
+            elseif found.isEquipSet and CM:FoldSetChildren(true) then _catSel = nil end
+        end
+    end
+
+    -- The hold: OneBank and OneWarbank only; an off pass after an on pass ends it
+    if BankHold.on or BP().bankHoldLayout == true then
+        BankHold.Pass(_selectedView == -1 and charTabs or _selectedView == -3 and warbTabs or nil, hasSearch)
+    end
 
     if _catSel then
         LayoutSelectionSlots(GetSelectionSlots() or {})
@@ -2598,6 +2860,10 @@ function EUI_Bank:RefreshBank()
     -- as on the bank's list rows (read once per refresh)
     local junkOn = _G.EUI_CategoryManager:IsJunkMarkerEnabled()
     local desatJunk = BP().bagDesaturateJunkItems == true
+    -- Show Set Name on Gear, as on the bag buttons (the slot buttons only:
+    -- List rows show none, so List builds no lookup for it)
+    local setNames = not EUI_Bank.IsListMode() and _G.EUI_CategoryManager:PrepareSetNames()
+    local PaintSetName = ns.PaintSetName
     local function RenderSlotContent(btn, bagID, slot, cachedInfo)
         if btn.ProfessionQualityOverlay then btn.ProfessionQualityOverlay:SetAlpha(0) end
         if btn.IconOverlay then btn.IconOverlay:SetAlpha(0); btn.IconOverlay:Hide() end
@@ -2607,14 +2873,17 @@ function EUI_Bank:RefreshBank()
             btn:SetItemButtonTexture(nil)
             btn:SetItemButtonCount(0)
             SetItemButtonDesaturated(btn, false)
+            if btn._junkCoin then btn._junkCoin:Hide() end
             if btn.icon then btn.icon:Hide() end
             btn._emptyBg:Show(); ns.PaintSlotBackground(btn._emptyBg, 0.35)
             btn:EnableMouse(true)
             SetInsetBorderColor(btn, 0, 0, 0, 0.3)
-            if btn._fvSlotBorder then ns.SetForeverSlotQuestBorder(btn, false) end
+            if btn._fvSlotBorder then ns.SetForeverSlotQuestBorder(btn, false)
+            else ns.SetInsetBorderThickness(btn, (EUI.PP and EUI.PP.mult) or 1) end
             if btn.Cooldown then btn.Cooldown:Clear() end
             if btn.ItemLevelText then btn.ItemLevelText:SetText("") end
             if btn.BindTypeText then btn.BindTypeText:SetText("") end
+            if btn.SetNameText then btn.SetNameText:SetText("") end
             if btn.IconBorder then btn.IconBorder:Hide() end
             if btn.NormalTexture then btn.NormalTexture:SetAlpha(0) end
         else
@@ -2624,8 +2893,11 @@ function EUI_Bank:RefreshBank()
             ns.SetSlotIcon(btn, info.iconFileID)
             btn:SetItemButtonCount(info.stackCount)
             local quality = info.quality or 1
-            SetItemButtonDesaturated(btn, info.isLocked or (desatJunk and (quality == 0
-                or (junkOn and _G.EUI_CategoryManager:IsJunk(info.itemID, quality)))) or false)
+            -- The mark is read only where it is drawn: Desaturate, or mark mode's coin
+            local marking = EUI_Bags._junkMode
+            local isJunk = (desatJunk or marking) and junkOn and _G.EUI_CategoryManager:IsJunk(info.itemID, quality) or false
+            SetItemButtonDesaturated(btn, info.isLocked or (desatJunk and (quality == 0 or isJunk)) or false)
+            if marking or btn._junkCoin then ns.PaintJunkCoin(btn, marking and isJunk or false) end
             local itemLink = C_Container.GetContainerItemLink(bagID, slot)
             if itemLink then btn:SetItemButtonQuality(quality, itemLink, false, false) end
             if btn.ProfessionQualityOverlay and btn.ProfessionQualityOverlay:IsShown() and btn._textOverlay then
@@ -2651,10 +2923,18 @@ function EUI_Bank:RefreshBank()
             end
             if btn.IconBorder then btn.IconBorder:Hide() end
             if btn.NormalTexture then btn.NormalTexture:SetAlpha(0) end
+            -- Quest items: gold border as in the bags, whatever Quality Item Border says
+            local isQuest, isStarter = ns.GetSlotQuestFlags(bagID, slot)
             local qr, qg, qb = ns.QualityBorderColor(quality)
-            SetInsetBorderColor(btn, qr, qg, qb, 1)
             if btn._fvSlotBorder then
-                ns.SetForeverSlotQuestBorder(btn, ns.GetSlotQuestFlags(bagID, slot))
+                SetInsetBorderColor(btn, qr, qg, qb, 1)
+                ns.SetForeverSlotQuestBorder(btn, isQuest, isStarter)
+            else
+                local bpx = (EUI.PP and EUI.PP.mult) or 1
+                local qc = ns.QUEST_BORDER_COLOR
+                ns.SetInsetBorderThickness(btn, isQuest and bpx * 2 or bpx)
+                if isQuest then qr, qg, qb = qc.r, qc.g, qc.b end
+                SetInsetBorderColor(btn, qr, qg, qb, 1)
             end
 
             -- One gear check + one GetItemInfo fetch shared by the bind-type
@@ -2709,6 +2989,9 @@ function EUI_Bank:RefreshBank()
                 else
                     btn.ItemLevelText:SetText("")
                 end
+            end
+            if setNames or btn.SetNameText then
+                PaintSetName(btn, setNames and _G.EUI_CategoryManager:GetSetNameAt(bagID, slot) or nil)
             end
             if btn.Cooldown then
                 local cdS, cdD, cdE = C_Container.GetContainerItemCooldown(bagID, slot)
@@ -2831,6 +3114,9 @@ function EUI_Bank:RefreshBank()
     -- Build sidebar
     BuildBankSidebar()
     ns.UpdateResizeGrip(EUI_Bank, EUI_Bank.IsListMode() and _bankListGripCfg or _bankGripCfg)
+
+    -- A held group outgrew its cells or found too few empty slots: lay out once more without the hold
+    if BankHold.held and ns.Hold.ReleaseOutgrown("bank", BankHold.short) then EUI_Bank:RefreshBank() end
 end
 
 -------------------------------------------------------------------------------
@@ -3108,7 +3394,7 @@ function BuildBankSidebar()
                 local tabData = _allTabs[self._viewIdx]
                 if tabData then
                     -- The bagID is the tab ID UpdateBankTabSettings expects:
-                    -- Enum.BagIndex.CharacterBankTab_1..6 / AccountBankTab_1..5
+                    -- Enum.BagIndex.CharacterBankTab_* / AccountBankTab_*
                     EnsureBankTabConfigFrame()
                     if EUI_BankTabConfigFrame.OpenBankTabSettings then
                         EUI_BankTabConfigFrame:OpenBankTabSettings(tabData, tabData.bagID)
@@ -3376,19 +3662,22 @@ function BuildBankSidebar()
             local bs = key and _catIndex.detailByKey[key]
             if not bs or collapsed then return end
             -- Expand only under the selected category, or under a selected group
-            -- that this category belongs to.
+            -- that this category belongs to. Nested sets always show, as in the bags.
             local open = _catSel and (_catSel.key == key
                 or (_catSel.group and _catSel.group == cat.groupName))
-            if not open then return end
+            if not open and DetailModeForCategory(cat) ~= "set" then return end
             for _, b in ipairs(bs) do
-                RenderSidebarEntry(nil, b.label, cat.icon or 134400, #b.slots,
-                    _catSel.key == key and _catSel.detail == b.label,
+                RenderSidebarEntry(nil, b.label, b.icon or cat.icon or 134400, #b.slots,
+                    _catSel and _catSel.key == key and _catSel.detail == b.label,
                     indent, { key = key, detail = b.label }, cat.isAtlas)
             end
         end
 
         local anyCat = false
         local renderedGroups = {}
+        -- A turned-off category holds nothing here (its items are the catch-all's)
+        -- and lends its group no icon
+        local dc = BP().bagDisabledCategories
         for _, cat in ipairs(cats) do
             -- Pinned / Recent / Reagent Bag / Special Bags are bag-side concepts with
             -- no bank equivalent; ClassifyItem never routes bank items to them anyway.
@@ -3400,7 +3689,7 @@ function BuildBankSidebar()
                         local total, firstCat = 0, nil
                         for _, mi in ipairs(members) do
                             local mc = cats[mi]
-                            if mc then
+                            if mc and not CM:IsCategoryOff(mc, dc) then
                                 total = total + CountFor(mc)
                                 if not firstCat then firstCat = mc end
                             end
@@ -3514,10 +3803,20 @@ local function ScheduleBankRefresh()
     C_Timer.After(0.1, function()
         bankRefreshPending = false
         if EUI_Bank:IsVisible() then
+            -- an item-event pass: it may hold
+            ns.Hold.events.bank = true
             EUI_Bank:RefreshBank()
             if RefreshBankBags then RefreshBankBags() end
         end
     end)
+end
+-- The debounced refresh for other files (the bags' EQUIPMENT_SETS_CHANGED), shown only.
+EUI_Bank.ScheduleRefresh = function()
+    if EUI_Bank:IsVisible() then ScheduleBankRefresh() end
+end
+-- A watched tooltip finished loading and changed an item's red tint: repaint.
+EUI_Bank._tintRetry = function()
+    if EUI_Bank:IsVisible() then ScheduleBankRefresh() end
 end
 
 -- Bags closed by hand: a later open is the player's, so it outlives the bank.
@@ -3534,6 +3833,8 @@ eventFrame:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
 eventFrame:RegisterEvent("BANK_TABS_CHANGED")
 eventFrame:RegisterEvent("BANK_TAB_SETTINGS_UPDATED")
 eventFrame:RegisterEvent("PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED")
+-- A skill rank change can flip an item's unusable tint, which the bank draws too.
+eventFrame:RegisterEvent("SKILL_LINES_CHANGED")
 if EUI.IS_FOREVER then eventFrame:RegisterEvent("BAG_CONTAINER_UPDATE") end
 eventFrame:SetScript("OnEvent", function(_, event)
     if event == "BANKFRAME_OPENED" then
@@ -3567,6 +3868,7 @@ eventFrame:SetScript("OnEvent", function(_, event)
         EUI_Bank:Show()
         EUI_Bank:Raise()
         EUI_Bank:RepinIconLevels()
+        ns.SettleWindowPos(EUI_Bank, "bankPosition")
         -- Controller cursor: scroll step buttons and a visible scrollbar,
         -- built only once a controller is in use.
         if EUI_Bank._padBuilt or EUI.PadInUse() then
@@ -3663,7 +3965,7 @@ eventFrame:SetScript("OnEvent", function(_, event)
         end
 
     elseif event == "BAG_UPDATE" or event == "PLAYERBANKSLOTS_CHANGED"
-        or event == "PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED" then
+        or event == "PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED" or event == "SKILL_LINES_CHANGED" then
         if EUI_Bank:IsVisible() then
             ScheduleBankRefresh()
         end
@@ -3702,6 +4004,8 @@ end
 EUI_Bank:SetScript("OnHide", function()
     -- The Compact display's grow-only width (RefreshBank)
     EUI_Bank._compactCols, EUI_Bank._compactW = nil, nil
+    -- A close ends the layout hold; every hide (Alt-Z too) closes the bank below
+    ns.Hold.Release("bank")
     if EUI_BankTabConfigFrame then
         EUI_BankTabConfigFrame:Hide()
     end
@@ -3767,9 +4071,11 @@ loader:SetScript("OnEvent", function(self)
     if BankDefaultsToOne() then
         _selectedView = -1
     end
-    -- Register for Escape close
+    -- Register for Escape close (arrive: Relaxed Animations fades the bank in
+    -- as it opens, no code writes its alpha; closeAtOnce: every close hides
+    -- it at once, Escape too)
     if EUI and EUI.RegisterEscapeClose then
-        EUI.RegisterEscapeClose(EUI_Bank)
+        EUI.RegisterEscapeClose(EUI_Bank, { arrive = true, closeAtOnce = true })
     end
     -- Controller cursor: Cancel finds the bank's close button.
     if EUI.PadCP() then EUI_Bank.CloseButton = close end

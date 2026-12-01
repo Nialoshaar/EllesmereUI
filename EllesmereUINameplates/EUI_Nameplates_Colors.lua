@@ -124,12 +124,18 @@ end
 -- the tank role assigned (fvRoleTank; with one, the role alone decides). FV_TANK_CLASS (nil
 -- off Forever and for every other class) names what a warrior, druid or paladin is watched
 -- for. The watcher is armed only while the threat colors are on: the form event for the
--- shapes, the player's aura event for Righteous Fury, its payload probed for that one aura
--- (a restricted read keeps the last answer). A changed verdict repaints the plates.
+-- shapes, the player's aura event for Righteous Fury (re-read only when the update may
+-- have brought or taken it). A read an aura restriction refuses keeps the last answer and
+-- is retried as combat ends and as the restriction lifts. A changed verdict repaints the
+-- plates.
 local FV_TANK_CLASS = EllesmereUI.IS_FOREVER
     and ({ WARRIOR = "form", DRUID = "form", PALADIN = "fury" })[select(2, UnitClass("player"))] or nil
-local FV_FURY = 25780
-local fvFury, fvFuryInst = false, nil
+-- Every spell ID the Forever client names Righteous Fury: the list to read, and each ID as
+-- a key for the aura event's probe.
+local FV_FURY_IDS = { 25780, 407627, 407628, [25780] = true, [407627] = true, [407628] = true }
+-- Whether it is up, the instance held (nil when that cannot be read), and whether the last
+-- read was refused (the answer may be old).
+local fvFury, fvFuryInst, fvFuryStale = false, nil, false
 local fvTankFrame, fvTankOn
 local fvRoleTank = false
 
@@ -141,51 +147,65 @@ local function FvReadRoleTank()
     if has or not unsure then fvRoleTank = has end
 end
 
--- Righteous Fury's state, read only while the aura is readable (outside an aura
--- restriction nothing is secret).
+-- Righteous Fury's state. Each ID is read on its own, and only while its aura is readable
+-- (outside an aura restriction nothing is secret): one that is found is certain, "not up"
+-- needs every ID read, and an ID the client refuses to answer for is passed over. False
+-- when it cannot say: the last answer stays.
 local function FvReadFury()
-    local S = C_Secrets
-    if S and S.ShouldSpellAuraBeSecret then
-        local ok, secret = pcall(S.ShouldSpellAuraBeSecret, FV_FURY)
-        if not ok or issecretvalue(secret) or secret ~= false then return end
-    end
-    local aura = C_UnitAuras.GetPlayerAuraBySpellID(FV_FURY)
-    if issecretvalue(aura) then return end
-    fvFury = aura ~= nil
-    local iid = aura and aura.auraInstanceID
-    fvFuryInst = (not issecretvalue(iid)) and iid or nil
-end
-
--- The player aura event: true when Righteous Fury may have come or gone (re-read on a full
--- update; an added instance of it, or the removal of the one held, otherwise).
-local function FvFuryProbe(info)
-    if issecretvalue(info) then return false end
-    if not info then FvReadFury(); return true end
-    local full = info.isFullUpdate
-    if issecretvalue(full) then return false end
-    if full then FvReadFury(); return true end
-    local added = info.addedAuras
-    if not issecretvalue(added) and added then
-        for i = 1, #added do
-            local a = added[i]
-            if not issecretvalue(a) then
-                local sid = a.spellId
-                if not issecretvalue(sid) and sid == FV_FURY then
-                    local iid = a.auraInstanceID
-                    fvFury = true
-                    fvFuryInst = (not issecretvalue(iid)) and iid or nil
-                    return true
-                end
+    local check = C_Secrets and C_Secrets.ShouldSpellAuraBeSecret
+    local read, blind = false, false
+    for i = 1, #FV_FURY_IDS do
+        local id = FV_FURY_IDS[i]
+        local ok, secret = true, false
+        if check then ok, secret = pcall(check, id) end
+        if not ok then
+            -- no answer for this ID: it tells nothing either way
+        elseif issecretvalue(secret) or secret ~= false then
+            blind = true
+        else
+            local aura = C_UnitAuras.GetPlayerAuraBySpellID(id)
+            if issecretvalue(aura) then
+                blind = true
+            elseif aura then
+                local inst = aura.auraInstanceID
+                fvFury, fvFuryInst = true, (not issecretvalue(inst)) and inst or nil
+                return true
+            else
+                read = true
             end
         end
     end
-    local removed = info.removedAuraInstanceIDs
-    if fvFuryInst and not issecretvalue(removed) and removed then
-        for i = 1, #removed do
-            local iid = removed[i]
-            if not issecretvalue(iid) and iid == fvFuryInst then
-                fvFury, fvFuryInst = false, nil
-                return true
+    if blind or not read then return false end
+    fvFury, fvFuryInst = false, nil
+    return true
+end
+
+-- The player aura event: whether Righteous Fury may have come or gone. A gain of one of
+-- its IDs, the loss of the instance held, a full update, or anything in the update that
+-- cannot be read (in restricted content the payload and each of its lists can be secret,
+-- and indexing one is an error, so every layer is tested). A refresh, or another aura
+-- coming or going, changes nothing.
+local function FvFuryMatters(info)
+    if info == nil or issecretvalue(info) then return true end
+    local full = info.isFullUpdate
+    if issecretvalue(full) or full then return true end
+    local added = info.addedAuras
+    if added ~= nil then
+        if issecretvalue(added) then return true end
+        for i = 1, #added do
+            local aura = added[i]
+            if aura == nil or issecretvalue(aura) then return true end
+            local id = aura.spellId
+            if issecretvalue(id) or (id and FV_FURY_IDS[id]) then return true end
+        end
+    end
+    if fvFury then
+        local removed = info.removedAuraInstanceIDs
+        if removed ~= nil then
+            if issecretvalue(removed) then return true end
+            for i = 1, #removed do
+                local inst = removed[i]
+                if not fvFuryInst or issecretvalue(inst) or inst == fvFuryInst then return true end
             end
         end
     end
@@ -200,8 +220,48 @@ local function PlayerTankVerdict()
     return EllesmereUI.ForeverTankForm() or fvFury
 end
 
-local function FvTankOnEvent(_, event, _, info)
-    if event == "UNIT_AURA" and not FvFuryProbe(info) then return end
+local FvTankOnEvent
+local FvFuryRetry
+-- Reads Righteous Fury. True when the answer is certain. A refused read marks the answer
+-- stale: the restriction's own event is listened to until a read succeeds, and in combat
+-- the read is queued for its end (the restriction can lift a moment after that event).
+local function FvFuryRead()
+    if FvReadFury() then
+        if fvFuryStale then
+            fvFuryStale = false
+            fvTankFrame:UnregisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+        end
+        return true
+    end
+    if not fvFuryStale then
+        fvFuryStale = true
+        fvTankFrame:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+    end
+    if InCombatLockdown() then ns.CombatQueue.Defer("np-fv-fury", FvFuryRetry) end
+    return false
+end
+FvFuryRetry = function()
+    if fvTankOn and fvFuryStale and FvFuryRead() then FvTankOnEvent(nil, "FURY_READ") end
+end
+FvTankOnEvent = function(_, event, a1, info)
+    if event == "UNIT_AURA" then
+        if fvFuryStale then
+            -- The answer is already known to be old. In a fight nothing can be read until
+            -- it ends or the restriction lifts (FvFuryRead retries then); out of one, any
+            -- aura change is a chance to read again.
+            if InCombatLockdown() then return end
+        elseif not FvFuryMatters(info) then
+            return
+        end
+        if not FvFuryRead() then return end
+    elseif event == "ADDON_RESTRICTION_STATE_CHANGED" then
+        -- A restriction starting or lifting (registered only while the answer is stale).
+        -- Read on the next frame, after the dispatch, so the settled state is read; addon
+        -- chat restrictions never touch auras.
+        local T = Enum.AddOnRestrictionType
+        if not (T and a1 == T.Chat) then C_Timer.After(0, FvFuryRetry) end
+        return
+    end
     local was = _isTankRole
     _isTankRole = PlayerTankVerdict()
     if _isTankRole ~= was then
@@ -223,7 +283,7 @@ local function FvTankSync(on)
     if on then
         if FV_TANK_CLASS == "fury" then
             fvTankFrame:RegisterUnitEvent("UNIT_AURA", "player")
-            FvReadFury()
+            FvFuryRead()
         else
             fvTankFrame:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
         end
@@ -231,6 +291,7 @@ local function FvTankSync(on)
         _isTankRole = PlayerTankVerdict()
     else
         fvTankFrame:UnregisterAllEvents()
+        fvFuryStale = false
     end
 end
 
@@ -278,8 +339,10 @@ local function RefreshThreatCache()
     -- solo "NONE" case the old spec fallback existed for; WoW Forever adds the
     -- tank shapes and Righteous Fury while the group has no assigned tank
     -- (PlayerTankVerdict).
-    if FV_TANK_CLASS == "fury" then FvReadFury() end
-    if fvTankOn then FvReadRoleTank() end
+    if fvTankOn then
+        if FV_TANK_CLASS == "fury" then FvFuryRead() end
+        FvReadRoleTank()
+    end
     _isTankRole = PlayerTankVerdict()
     ns.NP_RefreshThreatColorFlag()
 end
@@ -359,7 +422,7 @@ do
     local built, builtType
     -- 1 while the Quest Objective Text element is on (the scan reads the objective text).
     -- In instanced content, plus 2 while a consumer may show the result there (the Quest
-    -- Indicator, the quest mob health colour or the Quest Objective Text, each with its Show
+    -- Indicator, the quest mob health color or the Quest Objective Text, each with its Show
     -- In Instances), else plus 4 (no scan: every unit reads as no quest mob). Open world: 0 / 1.
     local function ScanState()
         local st = (ns.NP_GetQuestTextSlot() ~= "none") and 1 or 0
@@ -535,7 +598,7 @@ local function ResolveNeutralColor(unit)
     local c = _C("neutral")
     return c.r, c.g, c.b
 end
--- The Hostile or Neutral name colour (enemyNameHostileColor / enemyNameNeutralColor, shared
+-- The Hostile or Neutral name color (enemyNameHostileColor / enemyNameNeutralColor, shared
 -- by every text slot) for an NPC in a Hostility / Class text slot, matching the unit's
 -- reaction independent of the health-bar palette. Every NameplateFrame unit is an enemy
 -- (HideBlizzardFrame only suppresses Blizzard's frame on UnitCanAttack units), so only
@@ -558,7 +621,7 @@ end
 
 -- Core Text Coloring (ns.NP_SlotColorMode, per slot): a slot in
 -- Hostility / Class ("class") or Level Difficulty ("level") mode has whatever it shows
--- painted per unit from UpdateHealthColor; "custom" keeps the static slot colour.
+-- painted per unit from UpdateHealthColor; "custom" keeps the static slot color.
 -- ns._npSlotClassOn is materialized at login and by RefreshAllSettings (also the Spec
 -- Overrides refresher), so UpdateHealthColor pays one boolean read while every slot is
 -- custom. ns fields throughout: this file is at its local cap.
@@ -566,7 +629,7 @@ ns._npSlotClassOn = false
 ns._npSlotClassName = false
 ns._npSlotClassFS = {}  -- plate font string keys painted in class mode
 ns._npSlotLevelFS = {}  -- plate font string keys painted in level mode
-ns._npSlotLevelCK = {}  -- parallel: the owning slot's colour key (unreadable-level fallback)
+ns._npSlotLevelCK = {}  -- parallel: the owning slot's color key (unreadable-level fallback)
 -- Materialized with the class flags: the font string key each bottom slot owns
 -- (false = none, or a later slot rewrites that shared font string), whether
 -- either owns one (the cast show / hide re-anchor runs only then), the same for
@@ -594,7 +657,7 @@ do
         "textSlotBottomLeft", "textSlotBottomRight", "textSlotTopLeft", "textSlotTopRight",
         "textSlotTop" }
     local owner, ownerSlot, lastIdx = {}, {}, {}
-    local COLOR_KEY = {}  -- slot -> its colour key (prebuilt for UpdateToT and the painter)
+    local COLOR_KEY = {}  -- slot -> its color key (prebuilt for UpdateToT and the painter)
     for i = 1, #SLOTS do COLOR_KEY[SLOTS[i]] = SLOTS[i] .. "Color" end
     -- The plate font string key an element renders on (nil for None). slot: the slot
     -- showing it, which picks a custom text's own font string.
@@ -669,22 +732,22 @@ do
         end
         ns._npSlotClassName = owner.name == "class" or owner.name == "level"
         ns._npSlotClassOn = (L[1] or V[1]) and true or false
-        -- The name text's combo part colours (read by SetNameElementText).
+        -- The name text's combo part colors (read by SetNameElementText).
         ns.NP_RefreshSlotNameParts()
     end
 end
 -- Paints one plate's class- and level-mode slots. Class mode: enemy players take the EUI
--- class palette (EllesmereUI.GetClassColor: custom class colours count; the bar's own class
--- colour reads RAID_CLASS_COLORS, so the two differ only under a custom palette). A redacted
--- class token takes the restricted-unit palette, else Blizzard's class colour, handed
+-- class palette (EllesmereUI.GetClassColor: custom class colors count; the bar's own class
+-- color reads RAID_CLASS_COLORS, so the two differ only under a custom palette). A redacted
+-- class token takes the restricted-unit palette, else Blizzard's class color, handed
 -- straight to the font strings and never memoized (the memo entry is cleared instead).
--- Tapped NPCs take the Tapped name colour (default: the plate's Tapped grey), other
--- NPCs the Hostile / Neutral name colours. The class token is read once per unit (keyed
--- on the unit token; ClearUnit resets it). Level mode: the unit's level difficulty colour
--- (NP_UnitLevelColor); while the level cannot be read the slot colour is written once
+-- Tapped NPCs take the Tapped name color (default: the plate's Tapped grey), other
+-- NPCs the Hostile / Neutral name colors. The class token is read once per unit (keyed
+-- on the unit token; ClearUnit resets it). Level mode: the unit's level difficulty color
+-- (NP_UnitLevelColor); while the level cannot be read the slot color is written once
 -- (memo marker false). Per font string memo on our plate (_scMemo), reset wherever the
--- slot colours are written statically. Returns true while the name's slot is in either
--- mode. An inline colour escape in the text (a Level | Name part colour) still wins over
+-- slot colors are written statically. Returns true while the name's slot is in either
+-- mode. An inline color escape in the text (a Level | Name part color) still wins over
 -- it. skipName leaves the name alone (Threat Colors "Text" holds it) and drops its memo
 -- entry, so the first call without it repaints the name. A custom text's font string
 -- is missing until the plate's next appearance pass builds it: skipped until then.
@@ -876,7 +939,7 @@ function ns.ResolveThreatColor(unit, status)
         local otc = _C("offTankAggro")
         local folded, fr, fg, fb, fa = ns.ComputeOffTankFold(unit, base.r, base.g, base.b, otc.r, otc.g, otc.b)
         -- Secret when an isTanking read was: those components reach setters only. A
-        -- plain fold goes through the caller's memos like any other colour.
+        -- plain fold goes through the caller's memos like any other color.
         if folded then
             ns._threatOkA = fa
             return fr, fg, fb, (issecretvalue(fr) or issecretvalue(fg) or issecretvalue(fb))

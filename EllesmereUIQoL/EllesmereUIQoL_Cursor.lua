@@ -633,6 +633,11 @@ UpdateVisibility = function()
     if shouldShow and p.onlyWhenHidden and not mouselookActive then
         shouldShow = false
     end
+    -- Hidden while the first-run setup wizard shows, and from the login that
+    -- will show it (EllesmereUI_SetupWizard.lua sets the flags and calls this
+    -- again as it shows, hides or stands down); no setting changes.
+    local wizard = EllesmereUI._setupWizardActive or EllesmereUI._setupWizardDue
+    if wizard then shouldShow = false end
     if shouldShow and not isVisible then
         isVisible = true
         -- Snap to the current cursor BEFORE showing, otherwise the frame flashes
@@ -654,6 +659,20 @@ UpdateVisibility = function()
     -- Trail: hide dots and suppress spawning when circle is hidden
     if not shouldShow and trailEnabled then
         HideTrailDots()
+    end
+
+    -- The setup wizard hides the GCD and cast circles too, wherever they sit;
+    -- the next pass after it puts each back by its own settings.
+    if wizard then
+        if gcdRoot then
+            gcdRoot:Hide()
+            gcdRoot:SetScript("OnUpdate", nil)
+        end
+        if castRoot then
+            castRoot:Hide()
+            castRoot:SetScript("OnUpdate", nil)
+        end
+        return
     end
 
     -- GCD circle instance-only / combat-only check
@@ -1197,6 +1216,8 @@ _G._ECL_ApplyGCDPosition = function()
     local anchored = EllesmereUI and EllesmereUI.IsUnlockAnchored and EllesmereUI.IsUnlockAnchored("ECL_GCD")
     if anchored and gcdRoot:GetLeft() then return end
     local g = GCD_DB()
+    -- Attached: the cursor owns it (same as the cast circle below).
+    if g.attached ~= false then return end
     local pos = g.pos
     if pos and pos.point then
         local px, py = pos.x or 0, pos.y or 0
@@ -1228,6 +1249,9 @@ _G._ECL_ApplyCastPosition = function()
     local anchored = EllesmereUI and EllesmereUI.IsUnlockAnchored and EllesmereUI.IsUnlockAnchored("ECL_Cast")
     if anchored and castRoot:GetLeft() then return end
     local c = Cast_DB()
+    -- Attached: the cursor owns it. Unlock Mode's saved-positions pass calls this
+    -- for every registered element, mover or not.
+    if c.attached ~= false then return end
     local pos = c.pos
     if pos and pos.point then
         local px, py = pos.x or 0, pos.y or 0
