@@ -26,6 +26,12 @@ local GLOW_VIEW, StopAllGlows = I.GLOW_VIEW, I.StopAllGlows
 local db
 I.dbSetters[#I.dbSetters + 1] = function(v) db = v end
 
+-- Visual-only reminder pools can supply their own display settings.
+local function GetIconDisplay(f)
+    if f and f._eabrDisplay then return f._eabrDisplay(db.profile) end
+    return db and db.profile and db.profile.display
+end
+
 -------------------------------------------------------------------------------
 --  Icon Pool SecureActionButton based for click-to-cast
 -------------------------------------------------------------------------------
@@ -255,7 +261,7 @@ do
 
     function EABR.ApplyIconBorder(f, protectedOwner)
         if not f or (protectedOwner and InCombatLockdown()) then return end
-        local p = db and db.profile and db.profile.display
+        local p = GetIconDisplay(f)
         if (p and ((p.iconShape and p.iconShape ~= "none") or p.iconZoom)) or f._eabrShape then
             ns.ApplyIconShape(f, p)
         end
@@ -364,8 +370,9 @@ function EABR.GetIconTextOverlay(f)
     return overlay
 end
 
-local function BuildVisualIcon(name, parent)
+local function BuildVisualIcon(name, parent, displayGetter)
     local f = CreateFrame("Frame", name, parent)
+    f._eabrDisplay = displayGetter
     f:SetSize(ICON_SIZE, ICON_SIZE)
     f:SetFrameStrata(GetStrata())
     f:SetFrameLevel(120)
@@ -459,7 +466,7 @@ local function HideCombatIcons()
 end
 
 local function SetVisualIconText(f, label, hideText)
-    local p = db and db.profile.display
+    local p = GetIconDisplay(f)
     if p and p.showText and not hideText then
         local tc = p.textColor or DEFAULT_TEXT_COLOR
         local fontPath = ResolveFontPath(p.nameFont)
@@ -1026,8 +1033,12 @@ function EABR.ApplyIconTooltipData(f, m)
 end
 
 function EABR.ShowIconTooltip(f)
-    local d = db and db.profile and db.profile.display
-    if not d or d.showTooltips == false then return end
+    local d = GetIconDisplay(f)
+    if f and f._eabrShowTooltips then
+        if not f._eabrShowTooltips() then return end
+    elseif not d or d.showTooltips == false then
+        return
+    end
     if not f then return end
     if f._tooltipItem or f._tooltipSpell then
         -- Item/spell data tooltips render through GameTooltip (the only
@@ -1240,7 +1251,7 @@ end
 function EABR.CreateIconBagCountOverlay(f)
     if f._bagCount then return f._bagCount end
     local fs = EABR.GetIconTextOverlay(f):CreateFontString(nil, "OVERLAY")
-    local p = db and db.profile.display
+    local p = GetIconDisplay(f)
     SetABRFont(fs, ResolveFontPath(p and p.countFont), 11)
     fs:Hide()
     f._bagCount = fs
@@ -1250,7 +1261,7 @@ end
 function EABR.SizeIconBagCount(f, sz)
     local fs = f._bagCount
     if not fs or not f._bagCountShown then return end
-    local p = db and db.profile.display
+    local p = GetIconDisplay(f)
     local base = (p and p.countSize) or 16
     local fsz = max(6, floor(base * (sz / ICON_SIZE) + 0.5))
     SetABRFont(fs, ResolveFontPath(p and p.countFont), fsz)
@@ -1266,7 +1277,7 @@ function EABR.ApplyIconBagCount(f, count, outOfStock, substitute, badge)
     f._outOfStock = outOfStock and true or nil
     f._substitute = (substitute and not outOfStock) and true or nil
     local fs = f._bagCount
-    local p = db and db.profile.display
+    local p = GetIconDisplay(f)
     local showCount = not p or p.showCount ~= false
     if showCount and outOfStock then
         f._bagCountShown = true

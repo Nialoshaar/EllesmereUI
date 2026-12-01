@@ -1117,11 +1117,7 @@ initFrame:SetScript("OnEvent", function(self)
     local SCROLL_STAT_KEYS = { "intellect", "strength", "agility", "stamina", "spirit", "protection" }
     local ELIXIR_STAT_KEYS = { "spellPower", "manaRegen", "healthRegen", "healingDone", "attackPower",
         "shadowPower", "firePower", "frostPower", "naturePower", "holyPower" }
-    local STAT_CLASSES = {
-        shadowPower = { PRIEST = true, WARLOCK = true }, firePower = { MAGE = true, WARLOCK = true },
-        frostPower = { MAGE = true }, naturePower = { DRUID = true, SHAMAN = true },
-        holyPower = { PALADIN = true, PRIEST = true },
-    }
+    local STAT_CLASSES = ns.FvConsumableStatClasses
     local function StatTicked(f, class, key, locks)
         if locks and locks[key] and locks[key]() then return false end
         if STAT_CLASSES[key] and not STAT_CLASSES[key][class] then return false end
@@ -1388,14 +1384,12 @@ initFrame:SetScript("OnEvent", function(self)
     --  Glow site: the reminder icon glow as a shared glow descriptor, used by the
     --  Reminders page and the Global Settings Glows page.
     ---------------------------------------------------------------------------
-    local abrGlowDesc
-    do
-        local GO = EllesmereUI.GlowOptions
-        abrGlowDesc = _G._EABR_GLOW_VIEW and {
+    local function MakeGlowDescriptor(DDB, onChange)
+        return _G._EABR_GLOW_VIEW and {
             view = _G._EABR_GLOW_VIEW, host = "icon", excludes = { [4] = true },
             caps = { mode = true, params = true, bg = true },
             defaultColor = { r = 1.0, g = 0.788, b = 0.137 },
-            onChange = function() RefreshAll(); UpdatePreviewHeader() end,
+            onChange = onChange,
             get = function(f)
                 local d = DDB(); if not d then return nil end
                 if f == "style" then return d.glowType or 0
@@ -1415,6 +1409,12 @@ initFrame:SetScript("OnEvent", function(self)
                 end
             end,
         }
+    end
+
+    local abrGlowDesc
+    do
+        local GO = EllesmereUI.GlowOptions
+        abrGlowDesc = MakeGlowDescriptor(DDB, function() RefreshAll(); UpdatePreviewHeader() end)
         if abrGlowDesc then
             GO.RegisterSite({ id = "abr_glow", label = "Reminder Glow", group = "module",
                 module = "EllesmereUIAuraBuffReminders", page = PAGE_REMINDERS, section = SECTION_DISPLAY,
@@ -1478,146 +1478,21 @@ initFrame:SetScript("OnEvent", function(self)
         end
     end
 
-    local function BuildRemindersPage(pageName, parent, yOffset)
+    local function BuildDisplaySection(parent, y, config)
+        config = config or {}
         local W = EllesmereUI.Widgets
-        local y = yOffset
-        local _, h, row
-
-        -- Cell reference table for preview icon specific toggle navigation
-        local _gridCellRefs = {}
-
-        -- Set up the preview header (retail only; WoW Forever has no preview)
-        if not FOREVER then EllesmereUI:SetContentHeader(_previewHeaderBuilder) end
-
-        parent._showRowDivider = true
-
-        -- The page's notes, the shared note banners under the preview: on WoW
-        -- Forever first what the module is for, in the warning red, with a way to
-        -- the Cooldown Manager's Buffs bar while that module is loaded; then, on
-        -- both clients, how a reminder is clicked and that none shows in a rested
-        -- area (Refresh hides every reminder there). Each banner advances alone in
-        -- the search prebuild.
-        do
-            local INFO_ICON = "Interface\\AddOns\\EllesmereUI\\media\\icons\\eui-info.png"
-            y = y - 14
-            if FOREVER then
-                local openCDM
-                if EllesmereUI._ModuleNS["EllesmereUICooldownManager"] then
-                    openCDM = { text = EllesmereUI.L("Open Cooldown Manager"), onClick = function()
-                        EllesmereUI:NavigateToElementSettings("EllesmereUICooldownManager", "CDM Bars", nil,
-                            function() if EllesmereUI._setCDMBar then EllesmereUI._setCDMBar("buffs") end end)
-                    end }
-                end
-                y = EllesmereUI.BuildNoteRow(parent, y,
-                    EllesmereUI.L("This module is for buff and consumable reminders out of combat. For in-combat aura and rotation reminders, use the Cooldown Manager."),
-                    { banner = true, icon = INFO_ICON, color = { r = 0.9, g = 0.3, b = 0.3, a = 1 }, maxLines = 3, size = 13,
-                      button = openCDM })
-                y = y - 6
-            end
-            y = EllesmereUI.BuildNoteRow(parent, y,
-                EllesmereUI.L("Left Click a reminder to apply it (out of combat). Middle Click hides it until the next loading screen.")
-                    .. "\n" .. EllesmereUI.L("Reminders never show in rested areas."),
-                { banner = true, icon = INFO_ICON, maxLines = 3, size = 13 })
-            y = y - 14
+        local h
+        local DDB = config.get or DDB
+        local RefreshAll = config.refresh or RefreshAll
+        local UpdatePreviewHeader = config.preview or UpdatePreviewHeader
+        local RelayoutPreviewIcons = config.relayout or RelayoutPreviewIcons
+        local RefreshBorders = config.refresh or RefreshBorders
+        local RefreshShapes = config.refresh or ns.RefreshIconShapes
+        local SetGrowDirection = config.grow or EllesmereUI.SetAuraBuffGrowDir
+        local ApplyStrata = config.refresh or function()
+            if _G._EABR_ApplyStrata then _G._EABR_ApplyStrata() end
         end
-
-        -----------------------------------------------------------------------
-        --  CORE section
-        -----------------------------------------------------------------------
-        local coreSection
-        coreSection, h = W:SectionHeader(parent, SECTION_CORE, y);  y = y - h
-        EllesmereUI.BuildSectionUnlockJump(coreSection, { key = "EABR_Reminders" })
-
-        -- Row 1: Enable AuraBuff Reminders | Attach Important Buffs to Cursor (+ cog)
-        local row1
-        row1, h = W:DualRow(parent, y,
-            { type="toggle", text="Enable AuraBuff Reminders",
-              tooltip="Talent reminders are not affected.",
-              getValue=function() local d = DDB(); return d and d.remindersEnabled ~= false end,
-              setValue=function(v)
-                  local d = DDB(); if not d then return end; d.remindersEnabled = v
-                  if _G._EABR_UpdateGroupAuraRegistration then _G._EABR_UpdateGroupAuraRegistration() end
-                  RefreshAll()
-                  EllesmereUI:RefreshPage()
-              end },
-            { type="toggle", text="Attach Important Buffs to Cursor",
-              tooltip="Applies to Raid Buffs and Paladin Beacons only.",
-              getValue=function() local d = DDB(); return d and d.cursorAttach end,
-              setValue=function(v)
-                  local d = DDB(); if not d then return end; d.cursorAttach = v; RefreshAll()
-                  EllesmereUI:RefreshPage()
-              end }
-        );  y = y - h
-
-        EllesmereUI.BuildInlineCog(row1._rightRegion, {
-            title = "Cursor Settings",
-            disabled = function() local d = DDB(); return not (d and d.cursorAttach) end,
-            disabledTooltip = "Attach Important Buffs to Cursor",
-            rows = {
-                { type="toggle", label="Only on Cursor in Combat",
-                  get=function() local d = DDB(); return d and d.cursorAttachCombatOnly == true end,
-                  set=function(v) local d = DDB(); if not d then return end; d.cursorAttachCombatOnly = v; RefreshAll() end },
-            },
-        })
-
-        -- Row 2: Show Below | Show Below Pre-Key (global timing, minutes)
-        -- No expiry thresholds on WoW Forever (its reminders are absence only): the row is not built there.
-        if not FOREVER then
-        local timingRow
-        timingRow, h = W:DualRow(parent, y,
-            { type="slider", text="Show Below", min=0, max=60, step=1,
-              tooltip="0 = only when expired. Not used in combat or Mythic+ keys.",
-              getValue=function() local d = DDB(); return d and d.showUnder or 5 end,
-              setValue=function(v)
-                  local d = DDB(); if not d then return end; d.showUnder = v
-                  RefreshAll()
-              end },
-            { type="slider", text="Show Below Pre-Key", min=0, max=60, step=1,
-              tooltip="Used before a Mythic+ key starts. Set it high enough for buffs to last the key.",
-              getValue=function() local d = DDB(); return d and d.showUnderMPlus or 40 end,
-              setValue=function(v)
-                  local d = DDB(); if not d then return end; d.showUnderMPlus = v
-                  RefreshAll()
-              end }
-        );  y = y - h
-        AddMinSuffix(timingRow, "Show Below", "Show Below Pre-Key")
-        end -- not FOREVER
-
-        -- Row 3: Show Tooltips | Beacon M+ Reminders (retail Holy Paladins only). WoW Forever has no
-        -- Beacon, so its Action Picker takes the slot.
-        _, h = W:DualRow(parent, y,
-            { type="toggle", text="Show Tooltips",
-              getValue=function() local d = DDB(); return not d or d.showTooltips ~= false end,
-              setValue=function(v)
-                  local d = DDB(); if not d then return end; d.showTooltips = v
-              end },
-            (function()
-                if FOREVER then
-                    return { type="toggle", text="Action Picker",
-                      tooltip="Right-click a reminder to pick its spell or item. Scroll over a spell to pick its rank.",
-                      getValue=function() local f = FDB(); return f and f.pickerEnabled == true end,
-                      setValue=function(v)
-                          local f = FDB(); if not f then return end; f.pickerEnabled = v
-                          RefreshAll()
-                      end }
-                end
-                if not BeaconRowShown(parent) then return EllesmereUI.BlankRowCfg() end
-                return { type="toggle", text="Beacon M+ Reminders",
-                  tooltip="Shows a red glow on your tank's raid frame in Mythic+ boss fights.",
-                  disabled=function() return not EllesmereUI._ModuleNS["EllesmereUIRaidFrames"] end,
-                  disabledTooltip=EllesmereUI.DisabledTooltip("EllesmereUI Raid & Party Frames"),
-                  getValue=function() local d = DDB(); return d and d.beaconMPlus == true end,
-                  setValue=function(v)
-                      local d = DDB(); if not d then return end
-                      d.beaconMPlus = v or nil
-                      RefreshAll()
-                  end }
-            end)()
-        );  y = y - h
-
-        -----------------------------------------------------------------------
-        --  DISPLAY section
-        -----------------------------------------------------------------------
+        local abrGlowDesc = config.glow or abrGlowDesc
         local displaySection
         displaySection, h = W:SectionHeader(parent, SECTION_DISPLAY, y);  y = y - h
 
@@ -1648,7 +1523,7 @@ initFrame:SetScript("OnEvent", function(self)
                   setValue=function(v)
                       local d = DDB(); if not d then return end
                       Look.Shape(d, v)
-                      ns.RefreshIconShapes(); UpdatePreviewHeader(); EllesmereUI:RefreshPage(true)
+                      RefreshShapes(); UpdatePreviewHeader(); EllesmereUI:RefreshPage(true)
                   end }
             ); y = y - h
             EllesmereUI.BuildInlineCog(shapeRow._rightRegion, {
@@ -1659,13 +1534,13 @@ initFrame:SetScript("OnEvent", function(self)
                       set=function(v)
                           local d = DDB(); if not d then return end
                           d.iconZoom = v / 100
-                          ns.RefreshIconShapes(); UpdatePreviewHeader()
+                          RefreshShapes(); UpdatePreviewHeader()
                       end },
                     EllesmereUI.CropRow(function() local d = DDB(); return d and d.iconCropPercent end,
                       function(v)
                           local d = DDB(); if not d then return end
                           Look.Crop(d, v)
-                          ns.RefreshIconShapes(); UpdatePreviewHeader()
+                          RefreshShapes(); UpdatePreviewHeader()
                       end,
                       function() local d = DDB(); return not d or d.iconShape ~= "cropped" end,
                       "This option requires Icon Shape to be set to Cropped"),
@@ -1681,7 +1556,7 @@ initFrame:SetScript("OnEvent", function(self)
                   values=GROW_DIR_VALUES, order=GROW_DIR_ORDER,
                   getValue=function() local d = DDB(); return d and d.growDirection or "CENTER" end,
                   setValue=function(v)
-                      EllesmereUI.SetAuraBuffGrowDir(v)
+                      SetGrowDirection(v)
                       RefreshAll()
                       RelayoutPreviewIcons()
                   end },
@@ -1702,7 +1577,7 @@ initFrame:SetScript("OnEvent", function(self)
                       get=function() local d = DDB(); return d and d.frameStrata or "MEDIUM" end,
                       set=function(v)
                           local d = DDB(); if not d then return end; d.frameStrata = v
-                          if _G._EABR_ApplyStrata then _G._EABR_ApplyStrata() end
+                          ApplyStrata()
                       end },
                 },
             })
@@ -2040,6 +1915,152 @@ initFrame:SetScript("OnEvent", function(self)
         end
 
         _, h = W:Spacer(parent, y, 20);  y = y - h
+
+        return y, displaySection, borderRow, rowText
+    end
+
+    local function BuildRemindersPage(pageName, parent, yOffset)
+        local W = EllesmereUI.Widgets
+        local y = yOffset
+        local _, h, row
+
+        -- Cell reference table for preview icon specific toggle navigation
+        local _gridCellRefs = {}
+
+        -- Set up the preview header (retail only; WoW Forever has no preview)
+        if not FOREVER then EllesmereUI:SetContentHeader(_previewHeaderBuilder) end
+
+        parent._showRowDivider = true
+
+        -- The page's notes, the shared note banners under the preview: on WoW
+        -- Forever first what the module is for, in the warning red, with a way to
+        -- the Cooldown Manager's Buffs bar while that module is loaded; then, on
+        -- both clients, how a reminder is clicked and that none shows in a rested
+        -- area (Refresh hides every reminder there). Each banner advances alone in
+        -- the search prebuild.
+        do
+            local INFO_ICON = "Interface\\AddOns\\EllesmereUI\\media\\icons\\eui-info.png"
+            y = y - 14
+            if FOREVER then
+                local openCDM
+                if EllesmereUI._ModuleNS["EllesmereUICooldownManager"] then
+                    openCDM = { text = EllesmereUI.L("Open Cooldown Manager"), onClick = function()
+                        EllesmereUI:NavigateToElementSettings("EllesmereUICooldownManager", "CDM Bars", nil,
+                            function() if EllesmereUI._setCDMBar then EllesmereUI._setCDMBar("buffs") end end)
+                    end }
+                end
+                y = EllesmereUI.BuildNoteRow(parent, y,
+                    EllesmereUI.L("This module is for buff and consumable reminders out of combat. For in-combat aura and rotation reminders, use the Cooldown Manager."),
+                    { banner = true, icon = INFO_ICON, color = { r = 0.9, g = 0.3, b = 0.3, a = 1 }, maxLines = 3, size = 13,
+                      button = openCDM })
+                y = y - 6
+            end
+            y = EllesmereUI.BuildNoteRow(parent, y,
+                EllesmereUI.L("Left Click a reminder to apply it (out of combat). Middle Click hides it until the next loading screen.")
+                    .. "\n" .. EllesmereUI.L("Reminders never show in rested areas."),
+                { banner = true, icon = INFO_ICON, maxLines = 3, size = 13 })
+            y = y - 14
+        end
+
+        -----------------------------------------------------------------------
+        --  CORE section
+        -----------------------------------------------------------------------
+        local coreSection
+        coreSection, h = W:SectionHeader(parent, SECTION_CORE, y);  y = y - h
+        EllesmereUI.BuildSectionUnlockJump(coreSection, { key = "EABR_Reminders" })
+
+        -- Row 1: Enable AuraBuff Reminders | Attach Important Buffs to Cursor (+ cog)
+        local row1
+        row1, h = W:DualRow(parent, y,
+            { type="toggle", text="Enable AuraBuff Reminders",
+              tooltip="Talent reminders are not affected.",
+              getValue=function() local d = DDB(); return d and d.remindersEnabled ~= false end,
+              setValue=function(v)
+                  local d = DDB(); if not d then return end; d.remindersEnabled = v
+                  if _G._EABR_UpdateGroupAuraRegistration then _G._EABR_UpdateGroupAuraRegistration() end
+                  RefreshAll()
+                  EllesmereUI:RefreshPage()
+              end },
+            { type="toggle", text="Attach Important Buffs to Cursor",
+              tooltip="Applies to Raid Buffs and Paladin Beacons only.",
+              getValue=function() local d = DDB(); return d and d.cursorAttach end,
+              setValue=function(v)
+                  local d = DDB(); if not d then return end; d.cursorAttach = v; RefreshAll()
+                  EllesmereUI:RefreshPage()
+              end }
+        );  y = y - h
+
+        EllesmereUI.BuildInlineCog(row1._rightRegion, {
+            title = "Cursor Settings",
+            disabled = function() local d = DDB(); return not (d and d.cursorAttach) end,
+            disabledTooltip = "Attach Important Buffs to Cursor",
+            rows = {
+                { type="toggle", label="Only on Cursor in Combat",
+                  get=function() local d = DDB(); return d and d.cursorAttachCombatOnly == true end,
+                  set=function(v) local d = DDB(); if not d then return end; d.cursorAttachCombatOnly = v; RefreshAll() end },
+            },
+        })
+
+        -- Row 2: Show Below | Show Below Pre-Key (global timing, minutes)
+        -- No expiry thresholds on WoW Forever (its reminders are absence only): the row is not built there.
+        if not FOREVER then
+        local timingRow
+        timingRow, h = W:DualRow(parent, y,
+            { type="slider", text="Show Below", min=0, max=60, step=1,
+              tooltip="0 = only when expired. Not used in combat or Mythic+ keys.",
+              getValue=function() local d = DDB(); return d and d.showUnder or 5 end,
+              setValue=function(v)
+                  local d = DDB(); if not d then return end; d.showUnder = v
+                  RefreshAll()
+              end },
+            { type="slider", text="Show Below Pre-Key", min=0, max=60, step=1,
+              tooltip="Used before a Mythic+ key starts. Set it high enough for buffs to last the key.",
+              getValue=function() local d = DDB(); return d and d.showUnderMPlus or 40 end,
+              setValue=function(v)
+                  local d = DDB(); if not d then return end; d.showUnderMPlus = v
+                  RefreshAll()
+              end }
+        );  y = y - h
+        AddMinSuffix(timingRow, "Show Below", "Show Below Pre-Key")
+        end -- not FOREVER
+
+        -- Row 3: Show Tooltips | Beacon M+ Reminders (retail Holy Paladins only). WoW Forever has no
+        -- Beacon, so its Action Picker takes the slot.
+        _, h = W:DualRow(parent, y,
+            { type="toggle", text="Show Tooltips",
+              getValue=function() local d = DDB(); return not d or d.showTooltips ~= false end,
+              setValue=function(v)
+                  local d = DDB(); if not d then return end; d.showTooltips = v
+              end },
+            (function()
+                if FOREVER then
+                    return { type="toggle", text="Action Picker",
+                      tooltip="Right-click a reminder to pick its spell or item. Scroll over a spell to pick its rank.",
+                      getValue=function() local f = FDB(); return f and f.pickerEnabled == true end,
+                      setValue=function(v)
+                          local f = FDB(); if not f then return end; f.pickerEnabled = v
+                          RefreshAll()
+                      end }
+                end
+                if not BeaconRowShown(parent) then return EllesmereUI.BlankRowCfg() end
+                return { type="toggle", text="Beacon M+ Reminders",
+                  tooltip="Shows a red glow on your tank's raid frame in Mythic+ boss fights.",
+                  disabled=function() return not EllesmereUI._ModuleNS["EllesmereUIRaidFrames"] end,
+                  disabledTooltip=EllesmereUI.DisabledTooltip("EllesmereUI Raid & Party Frames"),
+                  getValue=function() local d = DDB(); return d and d.beaconMPlus == true end,
+                  setValue=function(v)
+                      local d = DDB(); if not d then return end
+                      d.beaconMPlus = v or nil
+                      RefreshAll()
+                  end }
+            end)()
+        );  y = y - h
+
+        -----------------------------------------------------------------------
+        --  DISPLAY section
+        -----------------------------------------------------------------------
+        local displaySection, borderRow, rowText
+        y, displaySection, borderRow, rowText = BuildDisplaySection(parent, y)
 
         -----------------------------------------------------------------------
         --  RAID BUFFS section (WoW Forever: its own locations and its own
@@ -3899,95 +3920,102 @@ initFrame:SetScript("OnEvent", function(self)
         return ns.RenderRestockPreview(restockPreview, width)
     end
 
+    local function RefreshRestockOptions()
+        RefreshAll()
+        UpdateRestockPreview()
+    end
+
     local function BuildRestockPage(parent, y)
         if not EllesmereUI._prebuilding then EllesmereUI:SetContentHeader(BuildRestockHeader) end
+        local RefreshAll = RefreshRestockOptions
         local W = EllesmereUI.Widgets
         parent._showRowDivider = true
-        local _, h = W:SectionHeader(parent, "RESTOCK", y)
+        local h
+        local function Settings()
+            local p = DB()
+            return p and ns.GetRestockSettings(p)
+        end
+        local function CoreToggle(key, text, tooltip, rebuild)
+            return { type = "toggle", text = text, tooltip = tooltip,
+                getValue = function() local settings = Settings(); return settings and settings[key] end,
+                setValue = function(value)
+                    local settings = Settings()
+                    if not settings then return end
+                    settings[key] = value
+                    RefreshAll()
+                    EllesmereUI:RefreshPage(rebuild)
+                end }
+        end
+        _, h = W:SectionHeader(parent, SECTION_CORE, y)
         y = y - h
-        local function RestockToggle(key, name, tooltip)
-            return { type="toggle", text=name, tooltip=tooltip,
-                     getValue=function() local p = DB(); return p and p.restock[key] end,
-                     setValue=function(v)
-                         local p = DB(); if not p then return end; p.restock[key] = v
-                         RefreshAll()
-                         EllesmereUI:RefreshPage()
-                     end }
-        end
-        local function RestockMinimum(key, label, tooltip, disabled)
-            local minimum = key .. "Minimum"
-            disabled = disabled or function() local p = DB(); return not (p and p.restock[key]) end
-            return { type="slider", text=label, min=1, max=100, step=1, tooltip=tooltip,
-                     disabled=disabled,
-                     getValue=function() local p = DB(); return p and p.restock[minimum] or 5 end,
-                     setValue=function(v)
-                         local p = DB()
-                         if not p or disabled() then return end
-                         p.restock[minimum] = v
-                         RefreshAll()
-                     end }
-        end
-        local function AddClosestCog(region, key, name, disabled)
-            local closest = key .. "ClosestLevel"
-            EllesmereUI.BuildInlineCog(region, {
-                title = name,
-                disabled = disabled,
-                disabledTooltip = name,
-                rows = {
-                    { type="toggle", label="Closest to Your Level",
-                      tooltip=FOREVER
-                          and "Count only the highest usable tier. Supplies below your current tier do not count, even when that tier is empty."
-                          or "Count only supplies in your bags with the highest level requirement you meet.",
-                      get=function() local p = DB(); return p and p.restock[closest] ~= false end,
-                      set=function(v)
-                          local p = DB()
-                          if not p or disabled() then return end
-                          p.restock[closest] = v
-                          RefreshAll()
-                      end },
-                },
+        _, h = W:DualRow(parent, y,
+            CoreToggle("enabled", "Enable Restock", "Show restock reminders for the supplies selected below."),
+            CoreToggle("showTooltips", "Show Tooltip", "Show the supplies in your bags when hovering a restock reminder."))
+        y = y - h
+        _, h = W:DualRow(parent, y,
+            CoreToggle("useABRAnchor", "Use ABR Anchor and Appearance",
+                "Position restock reminders at the AuraBuff Reminders anchor and use its display settings. Turn off to use a separate Restock anchor and display settings.", true),
+            EllesmereUI.BlankRowCfg())
+        y = y - h
+        _, h = W:Spacer(parent, y, 20)
+        y = y - h
+        local settings = Settings()
+        if not (settings and settings.useABRAnchor) then
+            local function Display()
+                local p = DB()
+                return p and ns.GetRestockDisplay(p)
+            end
+            local function NoPreview() end
+            y = BuildDisplaySection(parent, y, {
+                get = Display, refresh = RefreshAll, preview = NoPreview, relayout = NoPreview,
+                glow = MakeGlowDescriptor(Display, RefreshAll),
+                grow = function(value)
+                    local d = Display()
+                    if d then d.growDirection = value end
+                end,
             })
         end
-        local function AddSupplyRow(key, name, tooltip)
-            local row, rowHeight = W:DualRow(parent, y,
-                RestockToggle(key, name, tooltip),
-                RestockMinimum(key, "Minimum Count", "Show the reminder when your bag count falls below this number.")
-            )
-            AddClosestCog(row._leftRegion, key, name, function()
-                local p = DB()
-                return not (p and p.restock[key])
-            end)
-            y = y - rowHeight
+        _, h = W:SectionHeader(parent, "RESTOCK", y)
+        y = y - h
+
+        local function Entry(key, name, tooltip, families, closest, minimumLabel)
+            return { key = key, name = name, tooltip = tooltip, families = families,
+                closest = closest, minimumLabel = minimumLabel }
         end
-        AddSupplyRow("healthFood", "Health Food", "Show a restock reminder in rested areas for food that only restores health.")
-        AddSupplyRow("manaDrink", "Mana Drink", "Show a restock reminder in rested areas for drinks that only restore mana.")
-        AddSupplyRow("healthPotion", "Health Potions", "Show a restock reminder in rested areas for potions that only restore health.")
-        AddSupplyRow("manaPotion", "Mana Potions", "Show a restock reminder in rested areas for potions that only restore mana.")
-        local function AddGroupRow(groupKey, name, tooltip, minimumTooltip, families, hasClosest)
-            local function NoSelection()
-                local p = DB()
-                return not (p and ns.HasRestockGroupSelection(p.restock[groupKey], families))
+        local function EntryDisabled(entry)
+            local settings = Settings()
+            if not settings then return true end
+            if entry.families then
+                return not ns.HasRestockGroupSelection(settings[entry.key], entry.families)
             end
-            local row
-            row, h = W:DualRow(parent, y,
-                { type="dropdown", text=name, tooltip=tooltip,
-                  values={ none="None" }, order={ "none" },
-                  getValue=function() return "none" end, setValue=function() end },
-                RestockMinimum(groupKey, "Minimum Count", minimumTooltip, NoSelection))
-            y = y - h
-            if not EllesmereUI._prebuilding then
-                local region = row._leftRegion
+            return not settings[entry.key]
+        end
+        local function Control(entry)
+            if entry.families then
+                return { type = "dropdown", text = entry.name, tooltip = entry.tooltip,
+                    values = { none = "None" }, order = { "none" },
+                    getValue = function() return "none" end, setValue = function() end }
+            end
+            return { type = "toggle", text = entry.name, tooltip = entry.tooltip,
+                getValue = function() local settings = Settings(); return settings and settings[entry.key] end,
+                setValue = function(value)
+                    local settings = Settings()
+                    if not settings then return end
+                    settings[entry.key] = value
+                    RefreshAll()
+                    EllesmereUI:RefreshPage()
+                end }
+        end
+        local function DressRestockEntry(region, entry)
+            if entry.families and not EllesmereUI._prebuilding then
                 if region._control then region._control:Hide() end
-                local dropdown, refresh = EllesmereUI.BuildVisOptsCBDropdown(region, 160, region:GetFrameLevel() + 2,
-                    families,
-                    function(key)
-                        local p = DB()
-                        return p and p.restock[groupKey][key] == true
-                    end,
+                local dropdown, refresh = EllesmereUI.BuildVisOptsCBDropdown(region, 170, region:GetFrameLevel() + 2,
+                    entry.families,
+                    function(key) local settings = Settings(); return settings and settings[entry.key][key] == true end,
                     function(key, enabled)
-                        local p = DB()
-                        if not p then return end
-                        p.restock[groupKey][key] = enabled and true or nil
+                        local settings = Settings()
+                        if not settings then return end
+                        settings[entry.key][key] = enabled and true or nil
                         RefreshAll()
                     end,
                     function() EllesmereUI:RefreshPage() end, nil, nil, nil, nil, { countLabel = true })
@@ -3995,30 +4023,80 @@ initFrame:SetScript("OnEvent", function(self)
                 region._control, region._lastInline = dropdown, nil
                 EllesmereUI.RegisterWidgetRefresh(refresh)
             end
-            if hasClosest then AddClosestCog(row._leftRegion, groupKey, name, NoSelection) end
+            local rows = {}
+            if entry.minimumLabel then
+                local minimum = entry.key .. "Minimum"
+                rows[#rows + 1] = {
+                    type = "slider", label = entry.minimumLabel, min = 1, max = 100, step = 1,
+                    get = function() local settings = Settings(); return settings and settings[minimum] or 5 end,
+                    set = function(value)
+                        local settings = Settings()
+                        if not settings or EntryDisabled(entry) then return end
+                        settings[minimum] = value
+                        RefreshAll()
+                    end,
+                }
+            end
+            if entry.closest then
+                local closest = entry.key .. "ClosestLevel"
+                rows[#rows + 1] = {
+                    type = "toggle", label = "Closest to Your Level",
+                    tooltip = FOREVER
+                        and "Count only the highest usable tier. Supplies below your current tier do not count, even when that tier is empty."
+                        or "Count only supplies in your bags with the highest level requirement you meet.",
+                    get = function() local settings = Settings(); return settings and settings[closest] ~= false end,
+                    set = function(value)
+                        local settings = Settings()
+                        if not settings or EntryDisabled(entry) then return end
+                        settings[closest] = value
+                        RefreshAll()
+                    end,
+                }
+            end
+            if #rows > 0 then
+                EllesmereUI.BuildInlineCog(region, {
+                    title = entry.name,
+                    disabled = function() return EntryDisabled(entry) end,
+                    disabledTooltip = entry.name,
+                    rows = rows,
+                })
+            end
         end
+        local function AddRestockPair(left, right)
+            local row, height = W:DualRow(parent, y, Control(left), Control(right))
+            DressRestockEntry(row._leftRegion, left)
+            DressRestockEntry(row._rightRegion, right)
+            y = y - height
+        end
+
+        AddRestockPair(
+            Entry("healthFood", "Health Food", "Show a restock reminder in rested areas for food that only restores health.", nil, true, "Minimum Count"),
+            Entry("manaDrink", "Mana Drink", "Show a restock reminder in rested areas for drinks that restore mana.", nil, true, "Minimum Count"))
+        AddRestockPair(
+            Entry("healthPotion", "Health Potions", "Show a restock reminder in rested areas for potions that only restore health.", nil, true, "Minimum Count"),
+            Entry("manaPotion", "Mana Potions", "Show a restock reminder in rested areas for potions that only restore mana.", nil, true, "Minimum Count"))
         if FOREVER then
-            _, h = W:DualRow(parent, y,
-                RestockToggle("wellFedFood", "Well Fed Food", "Show a restock reminder for Nutritious Food in rested areas."),
-                RestockMinimum("wellFedFood", "Minimum Count", "Show the reminder when your Nutritious Food count falls below this number."))
-            y = y - h
-            AddGroupRow("elixirs", "Elixirs", "Select the elixir types to track in rested areas.",
-                "Minimum bag count for each selected elixir type.", ns.RestockElixirTypes, true)
-            AddGroupRow("potions", "Potions", "Select the potion types to track in rested areas.",
-                "Minimum bag count for each selected potion type.", ns.RestockPotionTypes, true)
-            AddGroupRow("weaponBuffs", "Weapon Buffs", "Select the weapon buff types to track in rested areas.",
-                "Minimum bag count for each selected weapon buff type.", ns.RestockWeaponBuffTypes)
+            AddRestockPair(
+                Entry("scrollsAndElixirs", "Scrolls and Elixirs", "Select the stat consumables to track in rested areas.", ns.RestockScrollElixirTypes, true, "Minimum Count"),
+                Entry("elixirs", "Elixirs", "Select the elixir types to track in rested areas.", ns.RestockElixirTypes, true, "Minimum Count"))
+            AddRestockPair(
+                Entry("potions", "Potions", "Select the potion types to track in rested areas.", ns.RestockPotionTypes, true, "Minimum Count"),
+                Entry("weaponBuffs", "Weapon Buffs", "Select the weapon buff types to track in rested areas.", ns.RestockWeaponBuffTypes, false, "Minimum Count"))
+            AddRestockPair(
+                Entry("wellFedFood", "Well Fed Food", "Show a restock reminder for Nutritious Food in rested areas.", nil, false, "Minimum Count"),
+                Entry("bagSpace", "Bag Space", "Show free general-purpose bag slots in rested areas.", nil, false, "Minimum Free Slots"))
+            AddRestockPair(
+                Entry("junk", "Junk", "Show how many bag slots contain poor-quality items with a vendor sell price in rested areas."),
+                Entry("auctionSuppliesCapitalOnly", "Require Auction House Area",
+                    "Show Well Fed Food, Health Potions, Mana Potions, Potions, Scrolls and Elixirs, and Weapon Buffs only while rested in a faction capital, Gadgetzan, Everlook, or Booty Bay."))
+        else
+            AddRestockPair(
+                Entry("bagSpace", "Bag Space", "Show free general-purpose bag slots in rested areas.", nil, false, "Minimum Free Slots"),
+                Entry("junk", "Junk", "Show how many bag slots contain poor-quality items with a vendor sell price in rested areas."))
         end
-        _, h = W:DualRow(parent, y,
-            RestockToggle("bagSpace", "Bag Space", "Show free general-purpose bag slots in rested areas."),
-            RestockMinimum("bagSpace", "Minimum Free Slots", "Show the reminder when free bag slots fall below this number."))
+        _, h = W:Spacer(parent, y, 20)
         y = y - h
-        _, h = W:DualRow(parent, y,
-            RestockToggle("junk", "Junk", "Show how many bag slots contain poor-quality items with a vendor sell price in rested areas."),
-            FOREVER and RestockToggle("auctionSuppliesCapitalOnly", "AH Supplies in Capitals Only",
-                "Show Health Potions, Mana Potions, Potions, Elixirs (including scrolls), and Weapon Buffs only while rested in Stormwind, Ironforge, Darnassus, Orgrimmar, Thunder Bluff, or Undercity.")
-                or EllesmereUI.BlankRowCfg())
-        return math.abs(y - h)
+        return math.abs(y)
     end
 
     ---------------------------------------------------------------------------

@@ -9,13 +9,20 @@ local EABR = I.EABR
 local KEY = "EABR_Restock"
 local FOOD_DRINK = Enum.ItemConsumableSubclass.Fooddrink
 local POTION = Enum.ItemConsumableSubclass.Potion
-local CAPITAL_AREAS = { 1519, 1537, 1657, 1637, 1638, 1497 }
+local AUCTION_HOUSE_AREAS = {
+    1519, 1537, 1657, 1637, 1638, 1497, -- Faction capitals.
+    976, 2255, 35, -- Gadgetzan, Everlook, Booty Bay.
+}
 
-local function IsInCapital()
+local function IsInAuctionHouseArea()
     local zone = GetRealZoneText()
-    if not zone or zone == "" then return false end
-    for _, areaID in ipairs(CAPITAL_AREAS) do
-        if zone == C_Map.GetAreaInfo(areaID) then return true end
+    local subzone = GetSubZoneText()
+    local minimapZone = GetMinimapZoneText()
+    for _, areaID in ipairs(AUCTION_HOUSE_AREAS) do
+        local name = C_Map.GetAreaInfo(areaID)
+        if name and name ~= "" and (zone == name or subzone == name or minimapZone == name) then
+            return true
+        end
     end
     return false
 end
@@ -28,23 +35,34 @@ local elixirs = { key = "elixirs", closest = "elixirsClosestLevel", texture = 13
     groupMinimum = "elixirsMinimum", label = function() return EllesmereUI.L("Elixirs") end }
 local potions = { key = "potions", closest = "potionsClosestLevel", texture = 134712,
     groupMinimum = "potionsMinimum", label = function() return EllesmereUI.L("Potions") end }
-local ELIXIR_TYPES = {
-    { key = "strength", label = "Strength", ids = { 2454, 3391, 250349, 9206, 954, 2289, 4426, 10310 } },
-    { key = "agility", label = "Agility", ids = { 2457, 3390, 8949, 9187, 13452, 3012, 1477, 4425, 10309 } },
-    { key = "intellect", label = "Intellect", ids = { 3383, 250353, 250354, 9179, 955, 2290, 4419, 10308 } },
-    { key = "spellPower", label = "Spell Power", ids = { 247754, 250342, 9155, 13454 } },
-    { key = "armor", label = "Armor", ids = { 5997, 3389, 8951, 13445, 3013, 1478, 4421, 10305 } },
-    { key = "fortitude", label = "Max Health", ids = { 2458, 3825, 250334, 250335, 1180, 1711, 4422, 10307 } },
-    { key = "healthRegen", label = "Health Regen", ids = { 3382, 3388, 3826, 20004 } },
-    { key = "spirit", label = "Spirit", ids = { 250344, 250345, 250346, 250347, 1181, 1712, 4424, 10306 } },
-    { key = "healing", label = "Healing Done", ids = { 250330, 250331, 250332, 250333 } },
-    { key = "manaRegen", label = "Mana Regen", ids = { 250339, 250340, 250341, 20007 } },
+local scrollsAndElixirs = {
+    key = "scrollsAndElixirs", closest = "scrollsAndElixirsClosestLevel", texture = 134939,
+    groupMinimum = "scrollsAndElixirsMinimum",
+    label = function() return EllesmereUI.L("Scrolls and Elixirs") end,
 }
-ns.RestockElixirTypes = ELIXIR_TYPES
+
+local function BuildStatFamilies(definitions)
+    local families = {}
+    local class = select(2, UnitClass("player"))
+    for _, stat in ipairs(definitions) do
+        local key = stat.setting:gsub("ConsumableByClass$", "")
+        local classes = ns.FvConsumableStatClasses[key]
+        if not classes or classes[class] then
+            local sources = { stat.items }
+            if stat.health then sources[#sources + 1] = stat.health.items end
+            families[#families + 1] = { key = key, label = stat.label, sources = sources }
+        end
+    end
+    return families
+end
+
+local SCROLL_ELIXIR_TYPES = BuildStatFamilies(ns.FvStatConsumables)
+local ELIXIR_TYPES = BuildStatFamilies(ns.FvElixirConsumables)
+ns.RestockScrollElixirTypes, ns.RestockElixirTypes = SCROLL_ELIXIR_TYPES, ELIXIR_TYPES
 local POTION_TYPES = {
-    { key = "frenzy", label = "Frenzy", ids = { 250938, 250939, 250940, 250941, 250942, 250943 } },
-    { key = "spellblasting", label = "Spellblasting", ids = { 250932, 250933, 250934, 250935, 250936, 250937 } },
-    { key = "menders", label = "Mender's", ids = { 250944, 250945, 250946, 250947, 250948, 250949 } },
+    { key = "frenzy", label = "Frenzy", sources = { { 250938, 250939, 250940, 250941, 250942, 250943 } } },
+    { key = "spellblasting", label = "Spellblasting", sources = { { 250932, 250933, 250934, 250935, 250936, 250937 } } },
+    { key = "menders", label = "Mender's", sources = { { 250944, 250945, 250946, 250947, 250948, 250949 } } },
 }
 ns.RestockPotionTypes = POTION_TYPES
 local weaponBuffs = {
@@ -52,9 +70,9 @@ local weaponBuffs = {
     label = function() return EllesmereUI.L("Weapon Buffs") end,
 }
 local WEAPON_BUFF_TYPES = {
-    { key = "oil", label = "Oil", ids = {} },
-    { key = "weightstone", label = "Weightstone", ids = {} },
-    { key = "sharpening", label = "Sharpening Stone", ids = {} },
+    { key = "oil", label = "Oil", sources = {} },
+    { key = "weightstone", label = "Weightstone", sources = {} },
+    { key = "sharpening", label = "Sharpening Stone", sources = {} },
 }
 if EABR.FOREVER then
     for _, buff in ipairs(EABR.FV_WEAPON_BUFFS) do
@@ -67,14 +85,15 @@ if EABR.FOREVER then
             family = WEAPON_BUFF_TYPES[3]
         end
         if family then
-            for _, id in ipairs(buff.items) do family.ids[#family.ids + 1] = id end
+            family.sources[#family.sources + 1] = buff.items
         end
     end
 end
 ns.RestockWeaponBuffTypes = WEAPON_BUFF_TYPES
 elixirs.families, potions.families = ELIXIR_TYPES, POTION_TYPES
 weaponBuffs.families = WEAPON_BUFF_TYPES
-local groups = { elixirs, potions, weaponBuffs }
+scrollsAndElixirs.families = SCROLL_ELIXIR_TYPES
+local groups = { scrollsAndElixirs, elixirs, potions, weaponBuffs }
 local reminders = {
     { key = "healthFood", minimum = "healthFoodMinimum", closest = "healthFoodClosestLevel", subclass = FOOD_DRINK,
       spell = EABR.FOREVER and 433 or 1290925, otherSpell = EABR.FOREVER and 1131 or nil,
@@ -91,6 +110,7 @@ local reminders = {
       tiers = { 49, 41, 31, 22, 14, 5 },
       texture = 134850, label = function() return EllesmereUI.L("Mana Potions") end },
     wellFedFood,
+    scrollsAndElixirs,
     elixirs,
     potions,
     weaponBuffs,
@@ -102,6 +122,8 @@ local countDirty, bagSpaceDirty, waitingForSpellText, watchItems, watchSupplies,
 local pendingItems, failedItems, spellRequests, descriptionKinds
 local wasResting, sleepingBagRest, lastProfile
 local styleDirty
+local abrAnchor, appliedShared, appliedGrow
+I.iconAnchorSetters[#I.iconAnchorSetters + 1] = function(v) abrAnchor = v end
 
 I.restockWatching = false
 I.dbSetters[#I.dbSetters + 1] = function(v) db = v end
@@ -111,7 +133,7 @@ function I.InvalidateRestockStyle()
 end
 
 local function GetIconSize()
-    local p = db.profile.display
+    local p = ns.GetRestockDisplay(db.profile)
     local size = math.floor(I.ICON_SIZE * (p.scale or 1) + 0.5)
     if p.iconShape and p.iconShape ~= "none" then
         return ns.IconDimensions(size, p)
@@ -138,15 +160,25 @@ local function GetAnchorSize(w, h)
     local p = db.profile
     local count = 0
     for _, reminder in ipairs(reminders) do
-        if IsReminderEnabled(reminder, p.restock) then count = count + 1 end
+        if IsReminderEnabled(reminder, ns.GetRestockSettings(p)) then count = count + 1 end
     end
     count = math.max(count, 1)
-    return count * w + (count - 1) * (p.display.iconSpacing or 8), h
+    return count * w + (count - 1) * (ns.GetRestockDisplay(p).iconSpacing or 8), h
 end
 
 local function ApplyPosition()
+    local settings = ns.GetRestockSettings(db.profile)
     local pos = db.profile.restockPos
     appliedPos = pos
+    appliedShared = settings.useABRAnchor == true
+    appliedGrow = ns.GetRestockDisplay(db.profile).growDirection or "CENTER"
+    if appliedShared and abrAnchor then
+        local point = appliedGrow == "LEFT" and "RIGHT" or (appliedGrow == "RIGHT" and "LEFT" or "CENTER")
+        -- Follow the ABR mover without inheriting its rested-area visibility.
+        anchor:ClearAllPoints()
+        anchor:SetPoint(point, abrAnchor, point, 0, 0)
+        return
+    end
     if EllesmereUI.IsUnlockAnchored(KEY) and anchor:GetNumPoints() > 0 then return end
     anchor:ClearAllPoints()
     if pos then
@@ -168,10 +200,11 @@ local function RegisterUnlockElement()
             getFrame = function() return anchor end,
             getSize = function() return GetAnchorSize(GetIconSize()) end,
             isHidden = function()
-                local restock = db.profile.restock
+                local restock = ns.GetRestockSettings(db.profile)
+                if restock.enabled == false or restock.useABRAnchor then return true end
                 return not (restock.healthFood or restock.manaDrink or restock.healthPotion or restock.manaPotion
                     or (EABR.FOREVER and restock.wellFedFood)
-                    or IsReminderEnabled(elixirs, restock) or IsReminderEnabled(potions, restock)
+                    or IsReminderEnabled(scrollsAndElixirs, restock) or IsReminderEnabled(elixirs, restock) or IsReminderEnabled(potions, restock)
                     or IsReminderEnabled(weaponBuffs, restock)
                     or restock.bagSpace or restock.junk)
             end,
@@ -234,27 +267,31 @@ local function CountJunkSlot(info, id)
 end
 
 local function PrepareGroupCount(group)
-    wipe(group.eligibleItems)
     wipe(group.trackedItems)
     for _, family in ipairs(group.families) do
         if family.enabled then
+            family.eligibleItems = family.eligibleItems or {}
+            wipe(family.eligibleItems)
             local bestLevel = group.closestLevel and -1 or 0
             family.count, family.incomplete = 0, false
-            for _, id in ipairs(family.ids) do
-                group.trackedItems[id] = true
-                if not group.closestLevel then
-                    group.eligibleItems[id] = family
-                else
-                    local level = select(5, C_Item.GetItemInfo(id))
-                    if level == nil then
-                        if not failedItems[id] then family.incomplete = true end
-                        RequestItemData(id)
-                    elseif level <= playerLevel and level >= bestLevel then
-                        if level > bestLevel then
-                            for _, familyID in ipairs(family.ids) do group.eligibleItems[familyID] = nil end
-                            bestLevel = level
+            for _, source in ipairs(family.sources) do
+                for _, item in ipairs(source) do
+                    local id = type(item) == "table" and item[1] or item
+                    group.trackedItems[id] = true
+                    if not group.closestLevel then
+                        family.eligibleItems[id] = true
+                    else
+                        local level = select(5, C_Item.GetItemInfo(id))
+                        if level == nil then
+                            if not failedItems[id] then family.incomplete = true end
+                            RequestItemData(id)
+                        elseif level <= playerLevel and level >= bestLevel then
+                            if level > bestLevel then
+                                wipe(family.eligibleItems)
+                                bestLevel = level
+                            end
+                            family.eligibleItems[id] = true
                         end
-                        group.eligibleItems[id] = family
                     end
                 end
             end
@@ -326,7 +363,7 @@ local function CountBagItems()
         end
     end
     local countSupplies = countFood or countPotions or nutritiousName
-    local countGroups = elixirs.enabled or potions.enabled or weaponBuffs.enabled
+    local countGroups = scrollsAndElixirs.enabled or elixirs.enabled or potions.enabled or weaponBuffs.enabled
     if junk.enabled then
         junk.count, junk.incomplete, junk.badgeDirty = 0, false, true
     elseif not countSupplies and not countGroups then
@@ -345,8 +382,11 @@ local function CountBagItems()
             if id and countGroups then
                 for _, group in ipairs(groups) do
                     if group.enabled then
-                        local family = group.eligibleItems[id]
-                        if family then family.count = family.count + info.stackCount end
+                        for _, family in ipairs(group.families) do
+                            if family.enabled and family.eligibleItems[id] then
+                                family.count = family.count + info.stackCount
+                            end
+                        end
                         if group.trackedItems[id] then AddInventoryCount(group, id, info.stackCount) end
                     end
                 end
@@ -496,8 +536,8 @@ end
 
 function ns.RenderRestockPreview(container, width)
     if not db then return 0 end
-    local p = db.profile.display
-    local restock = db.profile.restock
+    local p = ns.GetRestockDisplay(db.profile)
+    local restock = ns.GetRestockSettings(db.profile)
     local icons = container._restockPreviewIcons
     if not icons then
         icons = {}
@@ -505,7 +545,7 @@ function ns.RenderRestockPreview(container, width)
     end
     local count = 0
     for _, reminder in ipairs(reminders) do
-        if IsReminderEnabled(reminder, restock) then
+        if restock.enabled ~= false and IsReminderEnabled(reminder, restock) then
             count = count + 1
         elseif icons[reminder.key] then
             icons[reminder.key]:Hide()
@@ -520,10 +560,10 @@ function ns.RenderRestockPreview(container, width)
     local x = -(count - 1) * step / 2
     I.SetCachedOutline(nil)
     for _, reminder in ipairs(reminders) do
-        if IsReminderEnabled(reminder, restock) then
+        if restock.enabled ~= false and IsReminderEnabled(reminder, restock) then
             local icon = icons[reminder.key]
             if not icon then
-                icon = I.BuildVisualIcon(nil, container)
+                icon = I.BuildVisualIcon(nil, container, ns.GetRestockDisplay)
                 icon:SetFrameStrata(container:GetFrameStrata())
                 icon:SetFrameLevel(container:GetFrameLevel() + 1)
                 icons[reminder.key] = icon
@@ -553,10 +593,13 @@ local function RenderReminder(reminder, p, w, h, x)
     local icon = reminder.icon
     if not icon then
         reminder.text = reminder.label()
-        icon = I.BuildVisualIcon(nil, anchor)
+        icon = I.BuildVisualIcon(nil, anchor, ns.GetRestockDisplay)
         reminder.icon = icon
         icon:SetMouseClickEnabled(false)
         icon._restockReminder = reminder
+        icon._eabrShowTooltips = function()
+            return ns.GetRestockSettings(db.profile).showTooltips ~= false
+        end
         EABR.SetIconHighlight(icon, false)
         EABR.ApplyIconTooltipData(icon, { label = RestockTooltip })
     end
@@ -567,7 +610,7 @@ local function RenderReminder(reminder, p, w, h, x)
     end
     if styleDirty or not icon:IsShown() then
         icon:SetSize(w, h)
-        icon:SetFrameStrata(I.GetStrata())
+        icon:SetFrameStrata(p.frameStrata or "MEDIUM")
         icon:SetAlpha(p.opacity or 1)
         I.SetVisualIconText(icon, reminder.text)
         EABR.ApplyIconBorder(icon, false)
@@ -596,13 +639,13 @@ end
 
 function I.RefreshRestock()
     local profile = db.profile
-    local restock = profile.restock
+    local restock = ns.GetRestockSettings(profile)
     local wantSupplies = restock.healthFood or restock.manaDrink or restock.healthPotion or restock.manaPotion
         or (EABR.FOREVER and restock.wellFedFood)
-    local wantGroups = IsReminderEnabled(elixirs, restock) or IsReminderEnabled(potions, restock)
+    local wantGroups = IsReminderEnabled(scrollsAndElixirs, restock) or IsReminderEnabled(elixirs, restock) or IsReminderEnabled(potions, restock)
         or IsReminderEnabled(weaponBuffs, restock)
     local wantItems = wantSupplies or restock.junk or wantGroups
-    if not (wantItems or restock.bagSpace) then
+    if restock.enabled == false or not (wantItems or restock.bagSpace) then
         if I.restockWatching then
             anchor:UnregisterAllEvents()
             HideIcons()
@@ -626,18 +669,32 @@ function I.RefreshRestock()
         anchor:SetScript("OnEvent", OnEvent)
         ApplyPosition()
         RegisterUnlockElement()
-        if EllesmereUI.IsUnlockAnchored(KEY) then
+        if not restock.useABRAnchor and EllesmereUI.IsUnlockAnchored(KEY) then
             EllesmereUI.ReapplyOwnAnchor(KEY)
         end
-    elseif not EllesmereUI._unlockActive and appliedPos ~= profile.restockPos then
-        ApplyPosition()
+    else
+        local shared = restock.useABRAnchor == true
+        local grow = ns.GetRestockDisplay(profile).growDirection or "CENTER"
+        if shared ~= appliedShared then
+            anchor:ClearAllPoints()
+            ApplyPosition()
+            if not shared and EllesmereUI.IsUnlockAnchored(KEY) then EllesmereUI.ReapplyOwnAnchor(KEY) end
+        elseif shared and appliedGrow ~= grow then
+            ApplyPosition()
+        elseif not shared and not EllesmereUI._unlockActive and appliedPos ~= profile.restockPos then
+            ApplyPosition()
+        end
     end
     if not I.restockWatching then
         I.restockWatching = true
         anchor:RegisterEvent("BAG_UPDATE_DELAYED")
         anchor:RegisterEvent("PLAYER_UPDATE_RESTING")
         anchor:RegisterEvent("PLAYER_ENTERING_WORLD")
-        if EABR.FOREVER then anchor:RegisterEvent("ZONE_CHANGED_NEW_AREA") end
+        if EABR.FOREVER then
+            anchor:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+            anchor:RegisterEvent("ZONE_CHANGED")
+            anchor:RegisterEvent("ZONE_CHANGED_INDOORS")
+        end
         if EABR.FOREVER then
             anchor:RegisterEvent("SPELL_UPDATE_COOLDOWN")
         end
@@ -671,12 +728,12 @@ function I.RefreshRestock()
         anchor:SetSize(anchorWidth, h)
         styleDirty = true
     end
-    local capitalRequired = EABR.FOREVER and restock.auctionSuppliesCapitalOnly ~= false
-    local auctionSuppliesAllowed = not capitalRequired or IsInCapital()
+    local auctionAreaRequired = EABR.FOREVER and restock.auctionSuppliesCapitalOnly ~= false
+    local auctionSuppliesAllowed = not auctionAreaRequired or IsInAuctionHouseArea()
     local wantLevel = false
     for _, reminder in ipairs(reminders) do
         local enabled = IsReminderEnabled(reminder, restock)
-        if reminder.families or reminder.subclass == POTION then
+        if reminder.families or reminder.subclass == POTION or reminder == wellFedFood then
             enabled = enabled and auctionSuppliesAllowed
         end
         local closest = enabled and reminder.closest ~= nil and restock[reminder.closest] ~= false
@@ -692,7 +749,7 @@ function I.RefreshRestock()
     end
     for _, group in ipairs(groups) do
         if group.enabled then
-            if not group.eligibleItems then group.eligibleItems, group.trackedItems, group.lines = {}, {}, {} end
+            if not group.trackedItems then group.trackedItems, group.lines = {}, {} end
             for _, family in ipairs(group.families) do
                 local enabled = restock[group.key][family.key] == true
                 if enabled ~= family.enabled then
@@ -750,9 +807,15 @@ function I.RefreshRestock()
         end
     end
     if visible == 0 then return end
-    local p = profile.display
+    local p = ns.GetRestockDisplay(profile)
     local step = w + (p.iconSpacing or 8)
     local x = -(visible - 1) * step / 2
+    if p.growDirection == "LEFT" then
+        x = (anchor:GetWidth() - w) / 2
+        step = -step
+    elseif p.growDirection == "RIGHT" then
+        x = -(anchor:GetWidth() - w) / 2
+    end
     for _, reminder in ipairs(reminders) do
         if reminder.visible then
             RenderReminder(reminder, p, w, h, x)
