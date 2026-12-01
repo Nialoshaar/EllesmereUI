@@ -1459,124 +1459,13 @@ local function SyncCampfireWatch(want)
     campfireWatch:RegisterEvent("ZONE_CHANGED_INDOORS")
 end
 
--- Item ID, stat bonus, and aura spell ID, strongest first; an item that gives two
--- stats is listed under both. Checked against the game's item and spell effect
--- tables for WoW Forever 1.60.1.71037. Elixir of the Owl (item 250337, aura 1250940,
--- +25 Intellect) is left out until its stacking with these and Arcane Intellect is
--- seen in game: a wrong one-buff-at-a-time entry hides a reminder.
-local intellectConsumables = {
-    label = "Intellect", dismissKey = "forever:intellect", iconSpell = 1459,
-    setting = "intellectConsumableByClass", family = "ai",
-    items = {
-        { 9179, 25, 11396 }, { 250328, 25, 1250918 }, { 13447, 18, 17535 }, { 10308, 16, 12176 },
-        { 4419, 12, 8098 }, { 250354, 10, 1250989 }, { 2290, 8, 8097 }, { 250353, 6, 1250988 },
-        { 955, 4, 8096 }, { 3383, 3, 3166 },
-    },
-}
-local strengthConsumables = {
-    label = "Strength", dismissKey = "forever:strength", iconSpell = 8118,
-    setting = "strengthConsumableByClass",
-    items = {
-        { 250351, 25, 1250986 }, { 9206, 25, 11405 }, { 250350, 18, 1250985 },
-        { 10310, 17, 12179 }, { 4426, 13, 8120 }, { 250349, 10, 1250984 }, { 2289, 9, 8119 },
-        { 3391, 8, 3164 }, { 6662, 8, 8212 }, { 954, 5, 8118 }, { 2454, 4, 2367 },
-    },
-}
-local agilityConsumables = {
-    label = "Agility", dismissKey = "forever:agility", iconSpell = 8115,
-    setting = "agilityConsumableByClass",
-    items = {
-        { 13452, 25, 17538 }, { 250328, 25, 1250918 }, { 9187, 25, 11334 }, { 250350, 18, 1250985 },
-        { 10309, 17, 12174 }, { 8949, 15, 11328 }, { 4425, 13, 8117 }, { 1477, 9, 8116 },
-        { 3390, 8, 3160 }, { 3012, 5, 8115 }, { 2457, 4, 2374 },
-    },
-}
-local staminaConsumables = {
-    label = "Stamina", dismissKey = "forever:stamina", iconSpell = 8099,
-    setting = "staminaConsumableByClass", family = "fort",
-    items = { { 10307, 16, 12178 }, { 4422, 12, 8101 }, { 1711, 8, 8100 }, { 1180, 4, 8099 } },
-    -- Max-health bonuses stack with Stamina, so check their auras separately.
-    health = {
-        items = { { 250335, 400, 1250931 }, { 250334, 200, 1250928 }, { 3825, 120, 3593 }, { 2458, 27, 2378 } },
-    },
-}
-local spiritConsumables = {
-    label = "Spirit", dismissKey = "forever:spirit", iconSpell = 8112,
-    setting = "spiritConsumableByClass", family = "spirit",
-    items = {
-        { 250348, 25, 1250981 }, { 250338, 25, 1250941 }, { 13447, 18, 17535 }, { 250347, 18, 1250979 },
-        { 10306, 15, 12177 }, { 4424, 11, 8114 }, { 250346, 10, 1250978 }, { 1712, 7, 8113 },
-        { 250345, 6, 1250976 }, { 1181, 3, 8112 }, { 250344, 3, 1250974 },
-    },
-}
-local protectionConsumables = {
-    label = "Protection", dismissKey = "forever:protection", iconSpell = 8091,
-    setting = "protectionConsumableByClass",
-    items = {
-        { 250329, 500, 1250920 }, { 13445, 450, 11348 }, { 8951, 250, 11349 }, { 10305, 240, 12175 },
-        { 4421, 180, 8095 }, { 3389, 150, 3220 }, { 1478, 120, 8094 }, { 3013, 60, 8091 }, { 5997, 50, 673 },
-    },
-}
--- The Elixirs rows, in the same form, checked against the same tables for WoW Forever 1.60.1.71139.
-local spellPowerConsumables = {
-    label = "Spell Power", dismissKey = "forever:spellPower", iconSpell = 1245244,
-    setting = "spellPowerConsumableByClass",
-    items = { { 13454, 35, 17539 }, { 9155, 20, 11390 }, { 250342, 15, 1250971 }, { 247754, 5, 1245244 } },
-}
-local WICKED_REGENERATION_ITEM = 250336
-local WICKED_REGENERATION_AURA = 1250932
-local wickedMana = { WICKED_REGENERATION_ITEM, 10, WICKED_REGENERATION_AURA }
-local wickedHealth = { WICKED_REGENERATION_ITEM, 9, WICKED_REGENERATION_AURA }
-local manaRegenConsumables = {
-    label = "Mana Regen", dismissKey = "forever:manaRegen", iconSpell = 24363,
-    setting = "manaRegenConsumableByClass", wicked = wickedMana,
-    items = {
-        { 250341, 20, 1250948 }, { 20007, 12, 24363 }, wickedMana,
-        { 250340, 6, 1250944 }, { 250339, 3, 1250942 },
-    },
-}
-local healthRegenConsumables = {
-    label = "Health Regen", dismissKey = "forever:healthRegen", iconSpell = 24361,
-    setting = "healthRegenConsumableByClass", wicked = wickedHealth,
-    items = { { 20004, 20, 24361 }, { 3826, 12, 3223 }, wickedHealth, { 3388, 6, 3222 }, { 3382, 2, 3219 } },
-}
--- The single reminder uses the first eligible stat in dropdown order.
-local statConsumables = {
-    intellectConsumables, strengthConsumables, agilityConsumables, staminaConsumables, spiritConsumables, protectionConsumables,
-}
-local elixirConsumables = {
-    spellPowerConsumables, manaRegenConsumables, healthRegenConsumables,
-    {
-        label = "Healing Done", dismissKey = "forever:healingDone", iconSpell = 1250926,
-        setting = "healingDoneConsumableByClass",
-        items = { { 250333, 40, 1250926 }, { 250332, 30, 1250925 }, { 250331, 20, 1250924 }, { 250330, 10, 1250922 } },
-    },
-    {
-        label = "Attack Power", dismissKey = "forever:attackPower", iconSpell = 17038,
-        setting = "attackPowerConsumableByClass",
-        items = { { 246948, 35, 17038 }, { 12820, 35, 17038 } },
-    },
-    {
-        label = "Shadow Power", dismissKey = "forever:shadowPower", iconSpell = 11474,
-        setting = "shadowPowerConsumableByClass", items = { { 9264, 40, 11474 } },
-    },
-    {
-        label = "Fire Power", dismissKey = "forever:firePower", iconSpell = 7844,
-        setting = "firePowerConsumableByClass", items = { { 6373, 10, 7844 } },
-    },
-    {
-        label = "Frost Power", dismissKey = "forever:frostPower", iconSpell = 21920,
-        setting = "frostPowerConsumableByClass", items = { { 17708, 15, 21920 } },
-    },
-    {
-        label = "Nature Power", dismissKey = "forever:naturePower", iconSpell = 1250972,
-        setting = "naturePowerConsumableByClass", items = { { 250343, 40, 1250972 } },
-    },
-    {
-        label = "Holy Power", dismissKey = "forever:holyPower", iconSpell = 1310077,
-        setting = "holyPowerConsumableByClass", items = { { 21546, 40, 1310077 } },
-    },
-}
+-- Consumable definitions are shared with Restock through the data file.
+local statConsumables = ns.FvStatConsumables
+local elixirConsumables = ns.FvElixirConsumables
+local intellectConsumables, staminaConsumables = statConsumables[1], statConsumables[4]
+local healthRegenConsumables = elixirConsumables[3]
+local WICKED_REGENERATION_ITEM = healthRegenConsumables.wicked[1]
+local WICKED_REGENERATION_AURA = healthRegenConsumables.wicked[3]
 local statReminderGroups = {
     {
         stats = statConsumables, dismissKey = "forever:scrollsAndElixirs",
@@ -2572,11 +2461,13 @@ local function Refresh()
     -- Pooled reminder buttons are children of iconAnchor, built in OnEnable (PLAYER_LOGIN). File-scope events (SPELLS_CHANGED, PLAYER_TALENT_UPDATE,
     -- TRAIT_CONFIG_UPDATED, ...) can fire DURING loading before OnEnable runs; a reminder created then via GetOrCreateIcon gets a nil parent and renders oversized forever (scale 1.0, not UIParent scale -- pooled buttons are never re-parented). Wait for the anchor; OnEnable fires its own refresh.
     if not iconAnchor then return end
-    local restock = db.profile.restock
-    if restock.healthFood or restock.manaDrink or restock.healthPotion or restock.manaPotion
+    local restock = ns.GetRestockSettings(db.profile)
+    if I.restockWatching or (restock.enabled ~= false and (
+        restock.healthFood or restock.manaDrink or restock.healthPotion or restock.manaPotion
         or restock.wellFedFood or restock.bagSpace or restock.junk
-        or (EABR.FOREVER and next(restock.elixirs))
-        or I.restockWatching then
+        or (EABR.FOREVER and (next(restock.scrollsAndElixirs) or next(restock.elixirs)
+            or next(restock.potions) or next(restock.weaponBuffs)))
+    )) then
         I.RefreshRestock()
     end
     if EABR._fvSleepProfile and EABR._fvSleepProfile ~= db.profile then

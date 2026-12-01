@@ -74,6 +74,9 @@ end
 local defaults = {
     profile = {
         restock = {
+            enabled = true,
+            useABRAnchor = false,
+            showTooltips = true,
             auctionSuppliesCapitalOnly = true,
             healthFood = false,
             healthFoodMinimum = 5,
@@ -95,6 +98,9 @@ local defaults = {
             elixirs = {},
             elixirsMinimum = 5,
             elixirsClosestLevel = true,
+            scrollsAndElixirs = {},
+            scrollsAndElixirsMinimum = 5,
+            scrollsAndElixirsClosestLevel = true,
             potions = {},
             potionsMinimum = 5,
             potionsClosestLevel = true,
@@ -363,6 +369,68 @@ function EABR.HandleAppearSounds(missing)
         end
     end
     EABR._soundPrev, EABR._soundCur, EABR._soundPrimed = cur, prev, true
+end
+
+defaults.profile.restockByClass = {}
+local restockClass = select(2, UnitClass("player"))
+local preparedRestockSettings = setmetatable({}, { __mode = "k" })
+
+function ns.GetRestockSettings(profile)
+    if not profile.restockByClass then profile.restockByClass = {} end
+    local settings = profile.restockByClass[restockClass]
+    if not settings then
+        settings = {}
+        profile.restockByClass[restockClass] = settings
+    end
+    if preparedRestockSettings[settings] then return settings end
+    if not settings._initialized then
+        -- Seed each class once from the settings saved before class separation.
+        for key, value in pairs(profile.restock) do
+            if type(value) == "table" then value = CopyTable(value) end
+            settings[key] = value
+        end
+        settings._initialized = true
+    end
+    -- Lite merges explicit defaults; it does not create wildcard class buckets.
+    for key, value in pairs(defaults.profile.restock) do
+        if settings[key] == nil then
+            if type(value) == "table" then value = CopyTable(value) end
+            settings[key] = value
+        end
+    end
+    if not settings._splitElixirs then
+        local selections = settings.elixirs
+        local stats = settings.scrollsAndElixirs
+        for _, key in ipairs({ "intellect", "strength", "agility", "spirit" }) do
+            if selections[key] ~= nil then stats[key] = selections[key]; selections[key] = nil end
+        end
+        stats.stamina = selections.fortitude
+        stats.protection = selections.armor
+        selections.healingDone = selections.healing
+        selections.fortitude, selections.armor, selections.healing = nil, nil, nil
+        settings.scrollsAndElixirsMinimum = settings.elixirsMinimum
+        settings.scrollsAndElixirsClosestLevel = settings.elixirsClosestLevel
+        settings._splitElixirs = true
+    end
+    settings.display = settings.display or CopyTable(profile.display)
+    for key, value in pairs(defaults.profile.display) do
+        if settings.display[key] == nil then
+            if type(value) == "table" then value = CopyTable(value) end
+            settings.display[key] = value
+        end
+    end
+    if not settings._coreSettings then
+        settings.showTooltips = settings.display.showTooltips ~= false
+        settings._coreSettings = true
+    end
+    preparedRestockSettings[settings] = true
+    return settings
+end
+
+function ns.GetRestockDisplay(profile)
+    local settings = ns.GetRestockSettings(profile)
+    if settings.useABRAnchor then return profile.display end
+    return settings.display
 end
 
 I._dismissedUntilLoad, I.defaults, I.GLOW_VIEW = _dismissedUntilLoad, defaults, GLOW_VIEW
