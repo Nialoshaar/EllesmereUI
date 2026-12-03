@@ -1859,6 +1859,19 @@ end
 --    onShow, onHide, skin = { frame(d), font(fs, size), button(parent, w, h,
 --    label) -> button, editBox(eb), close(btn) }.
 -------------------------------------------------------------------------------
+function EllesmereUI.AnchorPurchaseDialog(dialog, owner, fit)
+    local scale = dialog:GetEffectiveScale()
+    local gap = 2 * EllesmereUI.PP.perfect / scale
+    local right = fit and owner:GetRight()
+    dialog:ClearAllPoints()
+    if right and right * owner:GetEffectiveScale() + (dialog:GetWidth() + gap) * scale
+        > UIParent:GetWidth() * UIParent:GetEffectiveScale() then
+        dialog:SetPoint("TOPRIGHT", owner, "TOPLEFT", -gap, 0)
+    else
+        dialog:SetPoint("TOPLEFT", owner, "TOPRIGHT", gap, 0)
+    end
+end
+
 function EllesmereUI.CreateQuantityDialog(opts)
     local skin = opts.skin
     local d = CreateFrame("Frame", opts.name, UIParent)

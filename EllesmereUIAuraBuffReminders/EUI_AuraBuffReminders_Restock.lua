@@ -42,13 +42,12 @@ local scrollsAndElixirs = {
     label = function() return EllesmereUI.L("Scrolls and Elixirs") end,
 }
 
-local function BuildStatFamilies(definitions)
+function ns.BuildRestockStatFamilies(definitions, class)
     local families = {}
-    local class = select(2, UnitClass("player"))
     for _, stat in ipairs(definitions) do
         local key = stat.setting:gsub("ConsumableByClass$", "")
         local classes = ns.FvConsumableStatClasses[key]
-        if not classes or classes[class] then
+        if not class or not classes or classes[class] then
             local sources = { stat.items }
             if stat.health then sources[#sources + 1] = stat.health.items end
             families[#families + 1] = { key = key, label = stat.label, sources = sources }
@@ -57,8 +56,9 @@ local function BuildStatFamilies(definitions)
     return families
 end
 
-local SCROLL_ELIXIR_TYPES = BuildStatFamilies(ns.FvStatConsumables)
-local ELIXIR_TYPES = BuildStatFamilies(ns.FvElixirConsumables)
+local playerClass = select(2, UnitClass("player")) or ""
+local SCROLL_ELIXIR_TYPES = ns.BuildRestockStatFamilies(ns.FvStatConsumables, playerClass)
+local ELIXIR_TYPES = ns.BuildRestockStatFamilies(ns.FvElixirConsumables, playerClass)
 ns.RestockScrollElixirTypes, ns.RestockElixirTypes = SCROLL_ELIXIR_TYPES, ELIXIR_TYPES
 local POTION_TYPES = {
     { key = "frenzy", label = "Frenzy", sources = { { 250938, 250939, 250940, 250941, 250942, 250943 } } },
@@ -99,6 +99,14 @@ elixirs.families, potions.families = ELIXIR_TYPES, POTION_TYPES
 weaponBuffs.families = WEAPON_BUFF_TYPES
 scrollsAndElixirs.families = SCROLL_ELIXIR_TYPES
 local groups = { wellFedFood, scrollsAndElixirs, elixirs, potions, weaponBuffs }
+local healthPotion = { key = "healthPotion", minimum = "healthPotionMinimum", closest = "healthPotionClosestLevel", subclass = POTION,
+      spell = EABR.FOREVER and 17534 or 1234768, otherSpell = 439,
+      tiers = { 45, 35, 21, 12, 3 },
+      texture = 134829, label = function() return EllesmereUI.L("Health Potions") end }
+local manaPotion = { key = "manaPotion", minimum = "manaPotionMinimum", closest = "manaPotionClosestLevel", subclass = POTION,
+      spell = EABR.FOREVER and 17531 or 1236648, otherSpell = 437,
+      tiers = { 49, 41, 31, 22, 14, 5 },
+      texture = 134850, label = function() return EllesmereUI.L("Mana Potions") end }
 local reminders = {
     { key = "healthFood", minimum = "healthFoodMinimum", closest = "healthFoodClosestLevel", subclass = FOOD_DRINK,
       spell = EABR.FOREVER and 433 or 1290925, otherSpell = EABR.FOREVER and 1131 or nil,
@@ -106,14 +114,8 @@ local reminders = {
     { key = "manaDrink", minimum = "manaDrinkMinimum", closest = "manaDrinkClosestLevel", subclass = FOOD_DRINK,
       spell = EABR.FOREVER and 430 or 1290929, otherSpell = EABR.FOREVER and 1137 or 430,
       texture = 132794, label = function() return EllesmereUI.L("Mana Drink") end },
-    { key = "healthPotion", minimum = "healthPotionMinimum", closest = "healthPotionClosestLevel", subclass = POTION,
-      spell = EABR.FOREVER and 17534 or 1234768, otherSpell = 439,
-      tiers = { 45, 35, 21, 12, 3 },
-      texture = 134829, label = function() return EllesmereUI.L("Health Potions") end },
-    { key = "manaPotion", minimum = "manaPotionMinimum", closest = "manaPotionClosestLevel", subclass = POTION,
-      spell = EABR.FOREVER and 17531 or 1236648, otherSpell = 437,
-      tiers = { 49, 41, 31, 22, 14, 5 },
-      texture = 134850, label = function() return EllesmereUI.L("Mana Potions") end },
+    healthPotion,
+    manaPotion,
     wellFedFood,
     scrollsAndElixirs,
     elixirs,
@@ -284,7 +286,7 @@ local function FavoriteFood(restock, family)
     end
 end
 
-local function PrepareEligibleItems(sources, closest, level, eligible, tracked, onMissing, favorite)
+local function PrepareEligibleItems(sources, closest, level, eligible, tracked, onMissing, pickItem, tier, favorite)
     wipe(eligible)
     if favorite then
         local required = select(5, C_Item.GetItemInfo(favorite))
@@ -293,10 +295,11 @@ local function PrepareEligibleItems(sources, closest, level, eligible, tracked, 
         elseif required <= (level or UnitLevel("player")) then
             eligible[favorite] = true
             if tracked then tracked[favorite] = true end
-            return true, false
+            return true, false, favorite, true
         end
     end
     local bestLevel = closest and -1 or 0
+    local preferredID, preferredLevel
     local incomplete = false
     for _, source in ipairs(sources) do
         for _, item in ipairs(source) do
@@ -307,6 +310,11 @@ local function PrepareEligibleItems(sources, closest, level, eligible, tracked, 
             if required == nil then
                 if onMissing(id) then incomplete = true end
             elseif not level or required <= level then
+                if pickItem and (not preferredLevel or required > preferredLevel) then
+                    preferredID, preferredLevel = id, required
+                    if tier then wipe(tier) end
+                end
+                if tier and required == preferredLevel then tier[#tier + 1] = id end
                 if closest and required > bestLevel then
                     wipe(eligible)
                     bestLevel = required
@@ -315,7 +323,7 @@ local function PrepareEligibleItems(sources, closest, level, eligible, tracked, 
             end
         end
     end
-    return bestLevel >= 0, incomplete
+    return bestLevel >= 0, incomplete, preferredID
 end
 
 local function RequestTierItem(id)
@@ -323,10 +331,11 @@ local function RequestTierItem(id)
     return not failedItems[id]
 end
 
-local function CountRestockStock(eligible)
+function I.CountAuctionRestockStock(eligible, limit)
     local count = 0
     for id in pairs(eligible) do
         count = count + C_Item.GetItemCount(id, false, oilBottleUses[id] ~= nil)
+        if limit and count >= limit then break end
     end
     return count
 end
@@ -339,12 +348,108 @@ local function PrepareGroupCount(group)
             family.count = 0
             family.usable, family.incomplete = PrepareEligibleItems(family.sources,
                 group.closestLevel, group.closestLevel and playerLevel,
-                family.eligibleItems, group.trackedItems, RequestTierItem, family.favorite)
+                family.eligibleItems, group.trackedItems, RequestTierItem, nil, nil, family.favorite)
             if family.countUses and not family.incomplete then
-                family.count = CountRestockStock(family.eligibleItems)
+                family.count = I.CountAuctionRestockStock(family.eligibleItems)
             end
         end
     end
+end
+
+local auctionPotionSources = {}
+local auctionReminders = { wellFedFood, scrollsAndElixirs, elixirs, healthPotion, manaPotion, potions, weaponBuffs }
+local function VisitAuctionFamilies(restock, visit)
+    for _, reminder in ipairs(auctionReminders) do
+        if reminder.families and IsReminderEnabled(reminder, restock) then
+            for _, family in ipairs(reminder.families) do
+                if restock[reminder.key][family.key] == true then
+                    local key, label, itemID, count, minimum, need = visit(reminder.key .. ":" .. family.key,
+                        EllesmereUI.L(family.label), family.sources,
+                        UsesClosestLevel(reminder, restock), restock[reminder.groupMinimum],
+                        reminder == wellFedFood, reminder, reminder == wellFedFood and FavoriteFood(restock, family))
+                    if key then return key, label, itemID, count, minimum, need end
+                end
+            end
+        elseif restock[reminder.key] == true then
+            local items = reminder.key == "healthPotion" and EllesmereUI.FOREVER_HEALING_POTIONS
+                or reminder.key == "manaPotion" and EllesmereUI.FOREVER_MANA_POTIONS
+            if items then
+                local sources = auctionPotionSources[items]
+                if not sources then
+                    sources = { items }
+                    auctionPotionSources[items] = sources
+                end
+                local key, label, itemID, count, minimum, need = visit(reminder.key, reminder.label(), sources,
+                    UsesClosestLevel(reminder, restock), restock[reminder.minimum], false, potions)
+                if key then return key, label, itemID, count, minimum, need end
+            end
+        end
+    end
+end
+
+local function RequestAuctionItem(requested, id)
+    if requested[id] == nil then
+        requested[id] = true
+        C_Item.RequestLoadItemDataByID(id)
+    end
+    return requested[id] == true
+end
+
+function I.FindAuctionRestockShortage(restock, searched, requested, onlyKey, visit)
+    local level = UnitLevel("player")
+    local loading = false
+    local eligible = {}
+    local function RequestMissing(id)
+        return RequestAuctionItem(requested, id)
+    end
+    local function Shortage(key, label, sources, closest, minimum, compareFood, _, favorite)
+        if searched[key] or (onlyKey and key ~= onlyKey) then return end
+        local tier = compareFood and visit and {}
+        local _, incomplete, itemID = PrepareEligibleItems(sources, closest, level, eligible, nil, RequestMissing, true, tier, favorite)
+        if incomplete then loading = true end
+        if incomplete or not itemID then return end
+        local count = I.CountAuctionRestockStock(eligible, minimum)
+        if count >= minimum then return end
+        -- The minimum is in applications, but the Auction House sells whole bottles.
+        local need = math.ceil((minimum - count) / (oilBottleUses[itemID] or 1))
+        if visit then
+            local candidates
+            if tier and #tier > 1 then
+                -- A shared food use spell guarantees the same Well Fed effect and duration.
+                local _, spellID = C_Item.GetItemSpell(itemID)
+                if spellID then
+                    for i = 2, #tier do
+                        local id = tier[i]
+                        local _, candidateSpell = C_Item.GetItemSpell(id)
+                        if candidateSpell == spellID then
+                            candidates = candidates or { itemID }
+                            candidates[#candidates + 1] = id
+                        end
+                    end
+                end
+            end
+            visit(key, label, itemID, need, candidates)
+            return
+        end
+        return key, label, itemID, count, minimum, need
+    end
+
+    local key, label, itemID, count, minimum, need = VisitAuctionFamilies(restock, Shortage)
+    if key then return key, label, itemID, count, minimum, need end
+    return nil, loading
+end
+
+function I.VisitAuctionRestockDefaults(restock, requested, level, visit)
+    local function RequestMissing(id)
+        return RequestAuctionItem(requested, id)
+    end
+    VisitAuctionFamilies(restock, function(key, label, sources, closest, minimum, _, section, favorite)
+        local eligible = {}
+        local _, loading, itemID, preferred = PrepareEligibleItems(sources, closest, level, eligible,
+            nil, RequestMissing, true, nil, favorite)
+        visit(section.key, section.label(), section.texture, key, label, sources, itemID, loading,
+            not loading and eligible or nil, minimum, preferred)
+    end)
 end
 
 local function UpdateGroupShortages(group, minimum)

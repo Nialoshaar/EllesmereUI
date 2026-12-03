@@ -18020,9 +18020,7 @@ function ns.PaintMerchantPurchaseTitle(title)
 end
 
 function ns.DockMerchantPurchase(frame)
-    local gap = 2 * EllesmereUI.PP.perfect / frame:GetEffectiveScale()
-    frame:ClearAllPoints()
-    frame:SetPoint("TOPLEFT", MerchantFrame, "TOPRIGHT", gap, 0)
+    EllesmereUI.AnchorPurchaseDialog(frame, MerchantFrame)
 end
 
 function ns.CreateMerchantPurchaseDivider(frame, parent, y)

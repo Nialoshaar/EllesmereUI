@@ -2461,6 +2461,7 @@ local function Refresh()
     -- TRAIT_CONFIG_UPDATED, ...) can fire DURING loading before OnEnable runs; a reminder created then via GetOrCreateIcon gets a nil parent and renders oversized forever (scale 1.0, not UIParent scale -- pooled buttons are never re-parented). Wait for the anchor; OnEnable fires its own refresh.
     if not iconAnchor then return end
     local restock = ns.GetRestockSettings(db.profile)
+    if I.RefreshRestockAuctionDock then I.RefreshRestockAuctionDock(restock) end
     if I.restockWatching or (restock.enabled ~= false and (
         restock.healthFood or restock.manaDrink or restock.healthPotion or restock.manaPotion
         or restock.bagSpace or restock.junk

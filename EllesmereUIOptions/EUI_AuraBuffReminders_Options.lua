@@ -3929,7 +3929,9 @@ initFrame:SetScript("OnEvent", function(self)
         _, h = W:DualRow(parent, y,
             CoreToggle("useABRAnchor", "Use ABR Anchor and Appearance",
                 "Position restock reminders at the AuraBuff Reminders anchor and use its display settings. Turn off to use a separate Restock anchor and display settings.", true),
-            EllesmereUI.BlankRowCfg())
+            FOREVER and CoreToggle("auctionSpellPowerFood", EllesmereUI.L("Auction House Dock"),
+                EllesmereUI.L("Add a button to open the Restock window beside the Auction House."))
+                or EllesmereUI.BlankRowCfg())
         y = y - h
         _, h = W:Spacer(parent, y, 20)
         y = y - h
@@ -3956,6 +3958,13 @@ initFrame:SetScript("OnEvent", function(self)
             return { key = key, name = name, tooltip = tooltip, families = families,
                 closest = closest, minimumLabel = minimumLabel }
         end
+        local function RefreshRestockFamilies(entry, resetReview)
+            if not entry.families and entry.key ~= "healthPotion" and entry.key ~= "manaPotion" then return end
+            local internals = ns._abrInternals
+            if internals and internals.InvalidateAuctionRestockFamilies then
+                internals.InvalidateAuctionRestockFamilies(resetReview)
+            end
+        end
         local function EntryDisabled(entry)
             local settings = Settings()
             if not settings then return true end
@@ -3977,6 +3986,7 @@ initFrame:SetScript("OnEvent", function(self)
                     if not settings then return end
                     settings[entry.key] = value
                     RefreshAll()
+                    RefreshRestockFamilies(entry)
                     EllesmereUI:RefreshPage()
                 end }
         end
@@ -4061,6 +4071,7 @@ initFrame:SetScript("OnEvent", function(self)
                             favorites[key] = value
                         end
                         RefreshAll()
+                        RefreshRestockFamilies(entry, true)
                     end,
                 }
             end
@@ -4076,6 +4087,7 @@ initFrame:SetScript("OnEvent", function(self)
                         if not settings then return end
                         settings[entry.key][key] = enabled and true or nil
                         RefreshAll()
+                        RefreshRestockFamilies(entry)
                     end,
                     function() EllesmereUI:RefreshPage() end, nil, nil, nil, nil, { countLabel = true })
                 PP.Point(dropdown, "RIGHT", region, "RIGHT", -20, 0)
@@ -4093,6 +4105,7 @@ initFrame:SetScript("OnEvent", function(self)
                         if not settings or EntryDisabled(entry) then return end
                         settings[minimum] = value
                         RefreshAll()
+                        RefreshRestockFamilies(entry)
                     end,
                 }
             end
@@ -4109,6 +4122,7 @@ initFrame:SetScript("OnEvent", function(self)
                         if not settings or EntryDisabled(entry) then return end
                         settings[closest] = value
                         RefreshAll()
+                        RefreshRestockFamilies(entry)
                     end,
                 }
             end

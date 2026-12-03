@@ -91,6 +91,7 @@ local defaults = {
             manaPotionMinimum = 5,
             manaPotionClosestLevel = true,
             wellFedFoodMinimum = 5,
+            auctionSpellPowerFood = false,
             bagSpace = false,
             bagSpaceMinimum = 5,
             junk = false,

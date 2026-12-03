@@ -176,32 +176,6 @@ function EllesmereUI.BlankRowCfg() return { type = "label", text = "" } end
 
 function EllesmereUI.ModuleNS(folder) return EllesmereUI._ModuleNS and EllesmereUI._ModuleNS[folder] end
 
--- The status colors of the rows that compare a setting with a shared one
--- (the Glows rows, the Appearance Per module rows): grey (not compared),
--- green (matches), amber (differs).
-EllesmereUI.STATUS_COLORS = {
-    grey  = { 0.5, 0.5, 0.5 },
-    green = { 0.05, 0.82, 0.62 },
-    amber = { 0.88, 0.69, 0.31 },
-}
-
--- A round 8 px status dot on parent in r, g, b (the caller places the frame).
--- Returns the frame and its texture (SetColorTexture repaints it).
-local DOT_MASK = "Interface\\AddOns\\EllesmereUI\\media\\portraits\\circle_mask.tga"
-function EllesmereUI.MakeStatusDot(parent, r, g, b)
-    local PP = EllesmereUI.PanelPP
-    local dot = CreateFrame("Frame", nil, parent)
-    PP.Size(dot, 8, 8)
-    local tex = dot:CreateTexture(nil, "OVERLAY")
-    tex:SetAllPoints()
-    tex:SetColorTexture(r, g, b, 1)
-    local mask = dot:CreateMaskTexture()
-    mask:SetTexture(DOT_MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-    mask:SetAllPoints(tex)
-    tex:AddMaskTexture(mask)
-    return dot, tex
-end
-
 local function StatusTipEnter(hit)
     local tip = hit._tip
     if type(tip) == "function" then tip = tip() end
