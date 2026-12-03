@@ -872,6 +872,54 @@ I.RAID_BUFFS, I.RebuildBagCounts, I.ROGUE_POISONS = RAID_BUFFS, RebuildBagCounts
 I.RUNE_BUFF_IDS, I.SHAMAN_IMBUES = RUNE_BUFF_IDS, SHAMAN_IMBUES
 I.SHAMAN_SHIELDS, I.WARLOCK_PETS = SHAMAN_SHIELDS, WARLOCK_PETS
 I.WEAPON_ENCHANT_CHOICES, I.WEAPON_ENCHANT_ITEMS = WEAPON_ENCHANT_CHOICES, WEAPON_ENCHANT_ITEMS
+if EABR.FOREVER then
+    -- Well Fed item IDs from the Forever client, including foods with two stats.
+    ns.RestockFoodTypes = {
+        { key = "spellPower", label = EllesmereUI.L("Spell Power Food"), sources = { {
+            5095, 21072, 274971, 21217, 13931, 6887, 13935, 13933,
+        } } },
+        { key = "healingPower", label = EllesmereUI.L("Healing Power"), sources = { {
+            249865, 249866, 249867, 249868, 249869, 249870,
+        } } },
+        { key = "attackPower", label = EllesmereUI.L("Attack Power"), sources = { {
+            13932, 13934, 13927, 8364, 4592, 787, 6290,
+        } } },
+        { key = "criticalStrike", label = EllesmereUI.L("Critical Strike"), sources = { {
+            13928, 13929, 287974,
+        } } },
+        { key = "armor", label = EllesmereUI.L("Armor"), sources = { {
+            286152,
+        } } },
+        { key = "strength", label = EllesmereUI.L("Strength"), sources = { {
+            250070, 250071, 20452, 250065, 250074, 274976, 5480, 2685, 724,
+            3220, 3726, 2687, 2681, 2888, 6890,
+        } } },
+        { key = "agility", label = EllesmereUI.L("Agility"), sources = { {
+            250072, 250069, 12212, 18045, 287973, 3728, 20074, 13851, 1017,
+            3664, 12209, 3727, 3662, 2684, 2680, 238638,
+        } } },
+        { key = "intellect", label = EllesmereUI.L("Intellect"), sources = { {
+            250066, 250067, 250075, 250076, 18254, 4457, 250073, 12216, 12210,
+            250077, 1082, 2683, 12224, 250079, 263512, 5477, 2682,
+        } } },
+        { key = "stamina", label = EllesmereUI.L("Stamina"), sources = { {
+            21023, 250068, 12218, 17222, 6038, 250078, 12215, 3666, 3665,
+            12214, 3729, 250080, 5479, 12213, 268912, 268913, 6888, 5472,
+            263509, 5474, 3663, 238638, 16971, 5527, 17197, 17198, 11584,
+            7806, 7808, 7807,
+        } } },
+        { key = "spirit", label = EllesmereUI.L("Spirit"), sources = { {
+            249871, 249872, 249873, 249874, 249875, 249876, 16971, 5527, 17197,
+            17198, 11584, 7806, 7808, 7807,
+        } } },
+    }
+    local foodByKey = {}
+    for _, family in ipairs(ns.RestockFoodTypes) do foodByKey[family.key] = family end
+    function ns.GetRestockFoodType(key)
+        return foodByKey[key]
+    end
+end
+
 -- Shared definitions for the Forever buff reminders and Restock.
 do
     -- Item ID, stat bonus, and aura spell ID, strongest first; an item that gives two

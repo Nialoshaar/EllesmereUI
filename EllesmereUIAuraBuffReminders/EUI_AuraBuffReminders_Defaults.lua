@@ -90,7 +90,6 @@ local defaults = {
             manaPotion = false,
             manaPotionMinimum = 5,
             manaPotionClosestLevel = true,
-            wellFedFood = false,
             wellFedFoodMinimum = 5,
             bagSpace = false,
             bagSpaceMinimum = 5,
@@ -391,6 +390,13 @@ function ns.GetRestockSettings(profile)
         end
         settings._initialized = true
     end
+    -- Carry over the old named choice. "Any" has no specific stat to carry over.
+    if type(settings.wellFedFood) ~= "table" then
+        local family = settings.wellFedFood == true and ns.GetRestockFoodType
+            and ns.GetRestockFoodType(settings.wellFedFoodStat)
+        settings.wellFedFood = family and { [family.key] = true } or {}
+    end
+    settings.wellFedFoodStat = nil
     -- Lite merges explicit defaults; it does not create wildcard class buckets.
     for key, value in pairs(defaults.profile.restock) do
         if settings[key] == nil then

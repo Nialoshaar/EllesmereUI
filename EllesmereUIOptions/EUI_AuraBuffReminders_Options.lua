@@ -3980,6 +3980,91 @@ initFrame:SetScript("OnEvent", function(self)
                     EllesmereUI:RefreshPage()
                 end }
         end
+        local function HideFavoriteFoodTooltip(item)
+            if GameTooltip:IsOwned(item) then GameTooltip:Hide() end
+        end
+
+        local favoriteFoodMenu = {
+            icon = function(id)
+                if type(id) == "number" then
+                    return C_Item.GetItemIconByID(id) or 134400, 0.08, 0.92, 0.08, 0.92
+                end
+            end,
+            iconNativeColor = true,
+            iconClearScroll = true,
+            onItemHover = function(id, item)
+                if type(id) ~= "number" then return end
+                if not item._restockFoodTooltip then
+                    item._restockFoodTooltip = true
+                    item:HookScript("OnHide", HideFavoriteFoodTooltip)
+                end
+                GameTooltip:SetOwner(item, "ANCHOR_RIGHT")
+                GameTooltip:SetItemByID(id)
+                GameTooltip:Show()
+            end,
+            onItemLeave = function(_, item) HideFavoriteFoodTooltip(item) end,
+        }
+
+        local function AddFavoriteFoodRows(rows, entry)
+            for _, family in ipairs(entry.families) do
+                local key = family.key
+                local values = { auto = EllesmereUI.L("Closest to Your Level"), _noLoc = true, _menuOpts = favoriteFoodMenu }
+                local order, ids, requested = { "auto" }, {}, {}
+                for _, source in ipairs(family.sources) do
+                    for _, id in ipairs(source) do
+                        if not ids[id] then
+                            ids[id] = true
+                            order[#order + 1] = id
+                        end
+                    end
+                end
+                setmetatable(values, { __index = function(t, id)
+                    if not ids[id] or EllesmereUI._prebuilding then return end
+                    local name = C_Item.GetItemNameByID(id)
+                    if name then
+                        t[id] = name
+                        return name
+                    end
+                    if not requested[id] then
+                        requested[id] = true
+                        C_Item.RequestLoadItemDataByID(id)
+                    end
+                    return EllesmereUI.Lf("Item %d", id)
+                end })
+                local label = key == "spellPower" and EllesmereUI.L("Spell Power") or EllesmereUI.L(family.label)
+                rows[#rows + 1] = {
+                    type = "dropdown", label = label,
+                    tooltip = EllesmereUI.L("Use this food for Restock when your level allows it."),
+                    ddWidth = 205, values = values, order = order,
+                    hidden = function()
+                        local settings = Settings()
+                        return not settings or settings.wellFedFood[key] ~= true
+                    end,
+                    get = function()
+                        local settings = Settings()
+                        local id = settings and settings.wellFedFoodFavorites and settings.wellFedFoodFavorites[key]
+                        return ids[id] and id or "auto"
+                    end,
+                    set = function(value)
+                        local settings = Settings()
+                        if not settings or settings.wellFedFood[key] ~= true or (value ~= "auto" and not ids[value]) then return end
+                        local favorites = settings.wellFedFoodFavorites
+                        if value == "auto" then
+                            if not favorites then return end
+                            favorites[key] = nil
+                            if not next(favorites) then settings.wellFedFoodFavorites = nil end
+                        else
+                            if not favorites then
+                                favorites = {}
+                                settings.wellFedFoodFavorites = favorites
+                            end
+                            favorites[key] = value
+                        end
+                        RefreshAll()
+                    end,
+                }
+            end
+        end
         local function DressRestockEntry(region, entry)
             if entry.families and not EllesmereUI._prebuilding then
                 if region._control then region._control:Hide() end
@@ -4027,6 +4112,7 @@ initFrame:SetScript("OnEvent", function(self)
                     end,
                 }
             end
+            if entry.key == "wellFedFood" then AddFavoriteFoodRows(rows, entry) end
             if #rows > 0 then
                 EllesmereUI.BuildInlineCog(region, {
                     title = entry.name,
@@ -4057,7 +4143,7 @@ initFrame:SetScript("OnEvent", function(self)
                 Entry("potions", "Potions", "Select the potion types to track in rested areas.", ns.RestockPotionTypes, true, "Minimum Count"),
                 Entry("weaponBuffs", "Weapon Buffs", "Select the weapon buff types to track in rested areas.", ns.RestockWeaponBuffTypes, false, "Minimum Count"))
             AddRestockPair(
-                Entry("wellFedFood", "Well Fed Food", "Show a restock reminder for Nutritious Food in rested areas.", nil, false, "Minimum Count"),
+                Entry("wellFedFood", "Well Fed Food", "Select the Well Fed stats you want to restock.", ns.RestockFoodTypes, false, "Minimum Count"),
                 Entry("bagSpace", "Bag Space", "Show free general-purpose bag slots in rested areas.", nil, false, "Minimum Free Slots"))
             AddRestockPair(
                 Entry("junk", "Junk", "Show how many bag slots contain poor-quality items with a vendor sell price in rested areas."),

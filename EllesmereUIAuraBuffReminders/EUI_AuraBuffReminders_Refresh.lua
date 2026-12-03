@@ -573,7 +573,6 @@ end
 do
     -- Use the client's localized name for the food family, shared by many spell IDs.
     local NUTRITIOUS_FOOD = 1248377
-    EABR.NutritiousFoodSpellID = NUTRITIOUS_FOOD
     local watch, watching, foods, pending, invalidated
     local isFood = {}  -- [itemID] = whether its use spell is the food family's, kept once its data has loaded
     local spare        -- the table of a bag scan that found nothing new
@@ -2464,8 +2463,8 @@ local function Refresh()
     local restock = ns.GetRestockSettings(db.profile)
     if I.restockWatching or (restock.enabled ~= false and (
         restock.healthFood or restock.manaDrink or restock.healthPotion or restock.manaPotion
-        or restock.wellFedFood or restock.bagSpace or restock.junk
-        or (EABR.FOREVER and (next(restock.scrollsAndElixirs) or next(restock.elixirs)
+        or restock.bagSpace or restock.junk
+        or (EABR.FOREVER and (next(restock.wellFedFood) or next(restock.scrollsAndElixirs) or next(restock.elixirs)
             or next(restock.potions) or next(restock.weaponBuffs)))
     )) then
         I.RefreshRestock()

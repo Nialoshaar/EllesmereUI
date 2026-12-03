@@ -29,7 +29,8 @@ end
 local bagSpace = { key = "bagSpace", minimum = "bagSpaceMinimum", texture = 133633,
     label = function() return EllesmereUI.L("Bag Space") end }
 local junk = { key = "junk", texture = 133784, label = function() return EllesmereUI.L("Junk") end }
-local wellFedFood = { key = "wellFedFood", minimum = "wellFedFoodMinimum", texture = 136000,
+local wellFedFood = { key = "wellFedFood", groupMinimum = "wellFedFoodMinimum",
+    texture = 136000, families = ns.RestockFoodTypes,
     label = function() return EllesmereUI.L("Well Fed Food") end }
 local elixirs = { key = "elixirs", closest = "elixirsClosestLevel", texture = 134810,
     groupMinimum = "elixirsMinimum", label = function() return EllesmereUI.L("Elixirs") end }
@@ -70,10 +71,11 @@ local weaponBuffs = {
     label = function() return EllesmereUI.L("Weapon Buffs") end,
 }
 local WEAPON_BUFF_TYPES = {
-    { key = "oil", label = "Oil", sources = {} },
+    { key = "oil", label = "Oil", sources = {}, countUses = true },
     { key = "weightstone", label = "Weightstone", sources = {} },
     { key = "sharpening", label = "Sharpening Stone", sources = {} },
 }
+local oilBottleUses = {}
 if EABR.FOREVER then
     for _, buff in ipairs(EABR.FV_WEAPON_BUFFS) do
         local family
@@ -87,13 +89,16 @@ if EABR.FOREVER then
         if family then
             family.sources[#family.sources + 1] = buff.items
         end
+        if buff.key == "wizardoil" or buff.key == "manaoil" then
+            for _, itemID in ipairs(buff.items) do oilBottleUses[itemID] = 5 end
+        end
     end
 end
 ns.RestockWeaponBuffTypes = WEAPON_BUFF_TYPES
 elixirs.families, potions.families = ELIXIR_TYPES, POTION_TYPES
 weaponBuffs.families = WEAPON_BUFF_TYPES
 scrollsAndElixirs.families = SCROLL_ELIXIR_TYPES
-local groups = { scrollsAndElixirs, elixirs, potions, weaponBuffs }
+local groups = { wellFedFood, scrollsAndElixirs, elixirs, potions, weaponBuffs }
 local reminders = {
     { key = "healthFood", minimum = "healthFoodMinimum", closest = "healthFoodClosestLevel", subclass = FOOD_DRINK,
       spell = EABR.FOREVER and 433 or 1290925, otherSpell = EABR.FOREVER and 1131 or nil,
@@ -153,7 +158,7 @@ local function IsReminderEnabled(reminder, restock)
     if reminder.families then
         return EABR.FOREVER and ns.HasRestockGroupSelection(restock[reminder.key], reminder.families)
     end
-    return (reminder ~= wellFedFood or EABR.FOREVER) and restock[reminder.key] == true
+    return restock[reminder.key] == true
 end
 
 local function GetAnchorSize(w, h)
@@ -203,7 +208,7 @@ local function RegisterUnlockElement()
                 local restock = ns.GetRestockSettings(db.profile)
                 if restock.enabled == false or restock.useABRAnchor then return true end
                 return not (restock.healthFood or restock.manaDrink or restock.healthPotion or restock.manaPotion
-                    or (EABR.FOREVER and restock.wellFedFood)
+                    or IsReminderEnabled(wellFedFood, restock)
                     or IsReminderEnabled(scrollsAndElixirs, restock) or IsReminderEnabled(elixirs, restock) or IsReminderEnabled(potions, restock)
                     or IsReminderEnabled(weaponBuffs, restock)
                     or restock.bagSpace or restock.junk)
@@ -266,36 +271,78 @@ local function CountJunkSlot(info, id)
     end
 end
 
+local function UsesClosestLevel(reminder, restock)
+    return reminder == wellFedFood or (reminder.closest ~= nil and restock[reminder.closest] ~= false)
+end
+
+local function FavoriteFood(restock, family)
+    local favorite = restock.wellFedFoodFavorites and restock.wellFedFoodFavorites[family.key]
+    if favorite then
+        for _, source in ipairs(family.sources) do
+            if tContains(source, favorite) then return favorite end
+        end
+    end
+end
+
+local function PrepareEligibleItems(sources, closest, level, eligible, tracked, onMissing, favorite)
+    wipe(eligible)
+    if favorite then
+        local required = select(5, C_Item.GetItemInfo(favorite))
+        if required == nil then
+            if onMissing(favorite) then return false, true end
+        elseif required <= (level or UnitLevel("player")) then
+            eligible[favorite] = true
+            if tracked then tracked[favorite] = true end
+            return true, false
+        end
+    end
+    local bestLevel = closest and -1 or 0
+    local incomplete = false
+    for _, source in ipairs(sources) do
+        for _, item in ipairs(source) do
+            local id = type(item) == "table" and item[1] or item
+            if tracked then tracked[id] = true end
+            local required = 0
+            if level then required = select(5, C_Item.GetItemInfo(id)) end
+            if required == nil then
+                if onMissing(id) then incomplete = true end
+            elseif not level or required <= level then
+                if closest and required > bestLevel then
+                    wipe(eligible)
+                    bestLevel = required
+                end
+                if not closest or bestLevel == required then eligible[id] = true end
+            end
+        end
+    end
+    return bestLevel >= 0, incomplete
+end
+
+local function RequestTierItem(id)
+    RequestItemData(id)
+    return not failedItems[id]
+end
+
+local function CountRestockStock(eligible)
+    local count = 0
+    for id in pairs(eligible) do
+        count = count + C_Item.GetItemCount(id, false, oilBottleUses[id] ~= nil)
+    end
+    return count
+end
+
 local function PrepareGroupCount(group)
     wipe(group.trackedItems)
     for _, family in ipairs(group.families) do
         if family.enabled then
             family.eligibleItems = family.eligibleItems or {}
-            wipe(family.eligibleItems)
-            local bestLevel = group.closestLevel and -1 or 0
-            family.count, family.incomplete = 0, false
-            for _, source in ipairs(family.sources) do
-                for _, item in ipairs(source) do
-                    local id = type(item) == "table" and item[1] or item
-                    group.trackedItems[id] = true
-                    if not group.closestLevel then
-                        family.eligibleItems[id] = true
-                    else
-                        local level = select(5, C_Item.GetItemInfo(id))
-                        if level == nil then
-                            if not failedItems[id] then family.incomplete = true end
-                            RequestItemData(id)
-                        elseif level <= playerLevel and level >= bestLevel then
-                            if level > bestLevel then
-                                wipe(family.eligibleItems)
-                                bestLevel = level
-                            end
-                            family.eligibleItems[id] = true
-                        end
-                    end
-                end
+            family.count = 0
+            family.usable, family.incomplete = PrepareEligibleItems(family.sources,
+                group.closestLevel, group.closestLevel and playerLevel,
+                family.eligibleItems, group.trackedItems, RequestTierItem, family.favorite)
+            if family.countUses and not family.incomplete then
+                family.count = CountRestockStock(family.eligibleItems)
             end
-            family.usable = bestLevel >= 0
         end
     end
 end
@@ -350,20 +397,8 @@ local function CountBagItems()
             reminder.badgeDirty = true
         end
     end
-    local nutritiousName
-    if wellFedFood.enabled then
-        local spellID = EABR.NutritiousFoodSpellID
-        nutritiousName = I.SpellName(spellID)
-        wellFedFood.count, wellFedFood.incomplete, wellFedFood.badgeDirty = 0, not nutritiousName, true
-        if nutritiousName then
-            spellRequests[spellID] = nil
-        elseif spellRequests[spellID] == nil then
-            spellRequests[spellID] = true
-            C_Spell.RequestLoadSpellData(spellID)
-        end
-    end
-    local countSupplies = countFood or countPotions or nutritiousName
-    local countGroups = scrollsAndElixirs.enabled or elixirs.enabled or potions.enabled or weaponBuffs.enabled
+    local countSupplies = countFood or countPotions
+    local countGroups = wellFedFood.enabled or scrollsAndElixirs.enabled or elixirs.enabled or potions.enabled or weaponBuffs.enabled
     if junk.enabled then
         junk.count, junk.incomplete, junk.badgeDirty = 0, false, true
     elseif not countSupplies and not countGroups then
@@ -383,7 +418,7 @@ local function CountBagItems()
                 for _, group in ipairs(groups) do
                     if group.enabled then
                         for _, family in ipairs(group.families) do
-                            if family.enabled and family.eligibleItems[id] then
+                            if family.enabled and not family.countUses and family.eligibleItems[id] then
                                 family.count = family.count + info.stackCount
                             end
                         end
@@ -394,21 +429,14 @@ local function CountBagItems()
             if id and countSupplies then
                 local class, subclass = select(6, C_Item.GetItemInfoInstant(id))
                 local matchDescription = (countFood and subclass == FOOD_DRINK) or (countPotions and subclass == POTION)
-                if class == Enum.ItemClass.Consumable and (matchDescription or nutritiousName) then
+                if class == Enum.ItemClass.Consumable and matchDescription then
                     local unresolved = false
                     if not C_Item.IsItemDataCachedByID(id) then
-                        if nutritiousName then wellFedFood.incomplete = true end
-                        unresolved = matchDescription
+                        unresolved = true
                         RequestItemData(id)
                     else
-                        local spellName, spellID = C_Item.GetItemSpell(id)
-                        local isNutritious = nutritiousName and spellName == nutritiousName
-                        if isNutritious then
-                            wellFedFood.count = wellFedFood.count + info.stackCount
-                            AddInventoryCount(wellFedFood, id, info.stackCount)
-                        end
-                        local description
-                        if matchDescription and not isNutritious then description = GetSupplyDescription(spellID) end
+                        local _, spellID = C_Item.GetItemSpell(id)
+                        local description = GetSupplyDescription(spellID)
                         local reminder = description and descriptionKinds[description]
                         if EABR.FOREVER and id == 13724 and manaDrink then reminder = manaDrink end
                         if reminder and reminder.subclass == subclass then
@@ -424,7 +452,7 @@ local function CountBagItems()
                                 end
                                 reminder.count = reminder.count + info.stackCount
                             end
-                        elseif matchDescription and not isNutritious and spellID and not description then
+                        elseif spellID and not description then
                             unresolved = true
                         end
                     end
@@ -582,9 +610,8 @@ function I.RefreshRestock()
     local profile = db.profile
     local restock = ns.GetRestockSettings(profile)
     local wantSupplies = restock.healthFood or restock.manaDrink or restock.healthPotion or restock.manaPotion
-        or (EABR.FOREVER and restock.wellFedFood)
-    local wantGroups = IsReminderEnabled(scrollsAndElixirs, restock) or IsReminderEnabled(elixirs, restock) or IsReminderEnabled(potions, restock)
-        or IsReminderEnabled(weaponBuffs, restock)
+    local wantGroups = IsReminderEnabled(wellFedFood, restock) or IsReminderEnabled(scrollsAndElixirs, restock)
+        or IsReminderEnabled(elixirs, restock) or IsReminderEnabled(potions, restock) or IsReminderEnabled(weaponBuffs, restock)
     local wantItems = wantSupplies or restock.junk or wantGroups
     if restock.enabled == false or not (wantItems or restock.bagSpace) then
         if I.restockWatching then
@@ -674,10 +701,10 @@ function I.RefreshRestock()
     local wantLevel = false
     for _, reminder in ipairs(reminders) do
         local enabled = IsReminderEnabled(reminder, restock)
-        if reminder.families or reminder.subclass == POTION or reminder == wellFedFood then
+        if reminder.families or reminder.subclass == POTION then
             enabled = enabled and auctionSuppliesAllowed
         end
-        local closest = enabled and reminder.closest ~= nil and restock[reminder.closest] ~= false
+        local closest = enabled and UsesClosestLevel(reminder, restock)
         if enabled ~= reminder.enabled or closest ~= reminder.closestLevel then
             reminder.enabled, reminder.closestLevel = enabled, closest
             if reminder == bagSpace then
@@ -693,10 +720,12 @@ function I.RefreshRestock()
             if not group.trackedItems then group.trackedItems, group.lines = {}, {} end
             for _, family in ipairs(group.families) do
                 local enabled = restock[group.key][family.key] == true
-                if enabled ~= family.enabled then
-                    family.enabled = enabled
+                local favorite = enabled and group == wellFedFood and FavoriteFood(restock, family) or nil
+                if enabled ~= family.enabled or favorite ~= family.favorite then
+                    family.enabled, family.favorite = enabled, favorite
                     countDirty = true
                 end
+                if favorite then wantLevel = true end
             end
         end
     end
