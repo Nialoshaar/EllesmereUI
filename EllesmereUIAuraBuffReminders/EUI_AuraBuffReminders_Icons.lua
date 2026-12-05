@@ -1476,6 +1476,7 @@ function EABR.ApplyIconExpiry(f, m)
 end
 
 local ShowForeverGroupMenu
+local ShowForeverPetMenu
 local iconPickerStyle
 local ShowCampfireAddonMenu
 local ShowForeverItemMenu
@@ -1503,6 +1504,8 @@ local function GetOrCreateIcon(index)
             if _G._EABR_RequestRefresh then _G._EABR_RequestRefresh() end
         elseif button == "LeftButton" and self._requestKey and not down then
             EABR.SendBuffRequest(self._requestKey, self._requestName)
+        elseif button == "RightButton" and self._foreverPetPicker and not InCombat() then
+            ShowForeverPetMenu(self)
         elseif button == "RightButton" and self._petCycleTotal then
             EABR._petCycleIndex = ((EABR._petCycleIndex or 1) % self._petCycleTotal) + 1
             if _G._EABR_RequestRefresh then _G._EABR_RequestRefresh() end
@@ -1664,6 +1667,73 @@ local function ShowPickerGrid(btn, ids, IsCurrent, populate)
         local point = menu:GetPoint()
         menu:ClearAllPoints()
         InputUtil.AnchorRegionToCursor(menu, point == "BOTTOMLEFT" and "BOTTOM" or "TOP")
+    end
+end
+
+do
+    local summonMacros, replaceMacros = {}, {}
+    function EABR.ForeverWarlockPetMacro(id, replacePet)
+        local macros = replacePet and replaceMacros or summonMacros
+        local macro = macros[id]
+        if not macro then
+            local name = SpellName(id)
+            if not name then return end
+            local stop = "[combat][mounted]"
+            if id == EABR.DEMONIC_SACRIFICE then
+                stop = stop .. "[@pet,noexists][@pet,dead]"
+            elseif not replacePet then
+                stop = stop .. "[@pet,exists,nodead]"
+            end
+            macro = "/stopmacro " .. stop .. "\n/cast " .. name
+            macros[id] = macro
+        end
+        return macro
+    end
+
+    ShowForeverPetMenu = function(btn)
+        local profile = db.profile
+        local fo = profile.forever
+        local stage = btn._foreverPetPicker
+        local sacrificing = stage == "sacrifice"
+        local function IsCurrent()
+            return not InCombat() and db.profile == profile and profile.forever == fo and btn:IsVisible()
+                and btn._foreverPetPicker == stage and ns.ForeverDemonEnabled(fo) and fo.pickerEnabled == true
+                and profile.display.remindersEnabled ~= false and not IsMounted()
+                and (sacrificing or not (UnitExists("pet") and not UnitIsDead("pet")))
+        end
+        if not IsCurrent() then return end
+
+        local ids, byID = {}, {}
+        for _, demon in ipairs(EABR.FV_WARLOCK_PETS) do
+            local id = demon.castSpell
+            if demon.buff ~= stage and Known(id) and EABR.ForeverWarlockPetMacro(id, sacrificing) then
+                ids[#ids+1] = id
+                byID[id] = demon
+            end
+        end
+        if #ids == 0 then return end
+        local function SelectDemon(id)
+            if not IsCurrent() or not byID[id] or not Known(id) then return end
+            if sacrificing then
+                fo.warlockSacrificeDemon = byID[id].key
+            else
+                fo.missingPetDemon = id
+            end
+            if _G._EABR_RequestRefresh then _G._EABR_RequestRefresh() end
+        end
+        ShowPickerGrid(btn, ids, IsCurrent, function(root)
+            for _, id in ipairs(ids) do
+                local button = root:CreateButton("", SelectDemon, id)
+                button:AddInitializer(function(frame, description)
+                    local petID = description:GetData()
+                    DrawPickerIcon(frame, Tex(petID), btn._tooltipSpell == petID)
+                    return 38, 38
+                end)
+                button:SetTooltip(function(tooltip, description)
+                    tooltip:SetSpellByID(description:GetData())
+                end)
+            end
+        end)
     end
 end
 
@@ -1997,6 +2067,7 @@ do
         e.campfireAddonPicker = nil
         e.foreverFood = nil
         e.hunterTrackingStatus = nil
+        e.foreverPetPicker = nil
         e.hunterTargetTypeID = nil
         e.hunterMatchMask = nil
         e.foreverStatItems = nil

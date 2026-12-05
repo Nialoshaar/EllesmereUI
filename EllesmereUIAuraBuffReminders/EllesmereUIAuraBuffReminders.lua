@@ -56,17 +56,34 @@ EABR.MAGE_ARMORS = {
 if EABR.FOREVER then
     -- Forever pairs each sacrificed demon with a different buff than vanilla did.
     EABR.DEMONIC_SACRIFICE = 18788
-    EABR.SACRIFICE_DEMONS = {
-        { key = "imp",        summon = 688, buff = 18789, family = 23 },
-        { key = "voidwalker", summon = 697, buff = 18792, family = 16 },
-        { key = "succubus",   summon = 712, buff = 18791, family = 17 },
-        { key = "felhunter",  summon = 691, buff = 18790, family = 15 },
+    EABR.DEMONIC_PACT = 425464
+    EABR.FV_WARLOCK_PETS = {
+        { key = "imp",        name = "Imp",        castSpell = 688, buff = 18789, family = 23 },
+        { key = "voidwalker", name = "Voidwalker", castSpell = 697, buff = 18792, family = 16 },
+        { key = "succubus",   name = "Succubus",   castSpell = 712, buff = 18791, family = 17 },
+        { key = "felhunter",  name = "Felhunter",  castSpell = 691, buff = 18790, family = 15 },
+        { key = "incubus",    name = "Incubus",    castSpell = 713, buff = 18791, family = 302 },
     }
-    -- Aura lists for PlayerHasAuraByID: every sacrifice buff, and each demon's own.
+    -- Succubus and Incubus grant the same aura. With that aura up, exclude
+    -- both from active demon choices because the aura cannot identify which was sacrificed.
     EABR.SACRIFICE_BUFFS = { all = {} }
-    for _, d in ipairs(EABR.SACRIFICE_DEMONS) do
-        EABR.SACRIFICE_BUFFS.all[#EABR.SACRIFICE_BUFFS.all + 1] = d.buff
-        EABR.SACRIFICE_BUFFS[d.key] = { d.buff }
+    for _, demon in ipairs(EABR.FV_WARLOCK_PETS) do
+        local buffs = EABR.SACRIFICE_BUFFS
+        if not buffs[demon.buff] then
+            buffs.all[#buffs.all + 1] = demon.buff
+            buffs[demon.buff] = { demon.buff }
+        end
+    end
+    local options = select(2, ...)
+    options.FvWarlockPets = EABR.FV_WARLOCK_PETS
+    function options.ForeverDemonEnabled(fo)
+        if not fo then return false end
+        if fo.warlockDemon ~= nil then return fo.warlockDemon == true end
+        return fo.missingPet == true or fo.demonicSacrifice == true
+    end
+    function options.ForeverSacrificeChoice(fo)
+        if fo.warlockSacrificeDemon then return fo.warlockSacrificeDemon end
+        return fo.demonicSacrifice == true and (fo.sacrificeDemon or "auto") or "none"
     end
     EABR.FV_WEAPON_BUFFS = {
         { key = "instant", name = "Instant Poison", imbue = true, class = "ROGUE", items = { 6947, 6949, 6950, 8926, 8927, 8928 } },

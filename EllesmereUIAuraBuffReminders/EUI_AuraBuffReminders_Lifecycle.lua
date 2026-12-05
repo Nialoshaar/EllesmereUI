@@ -63,6 +63,7 @@ local pendingOOCRefresh = false
 --  MAIN EVENT FRAME (forward-declared so OnEnable can reference it)
 -------------------------------------------------------------------------------
 local mainFrame = CreateFrame("Frame")
+local watchPet, watchedPetAlive
 
 -- Toggles broad vs player-only UNIT_AURA registration; file-scope so OnEnable and the event handler can both use it.
 local function _setBroad(on)
@@ -798,14 +799,24 @@ mainFrame:SetScript("OnEvent", function(_, e, arg1, arg2, arg3)
     end
 
     -- Dismount: the pet comes back a moment AFTER the mount display drops, so the "Pet" reminder would flash in that gap. Grace-window it, and schedule the refresh that closes the window (nothing else fires when the pet is genuinely absent, which would latch the reminder off).
-    if e == "PLAYER_MOUNT_DISPLAY_CHANGED" and not IsMounted() then
+    if e == "PLAYER_MOUNT_DISPLAY_CHANGED" and not EABR.FOREVER and not IsMounted() then
         EABR._petRemountGrace = GetTime() + 2
         C_Timer.After(2.1, RequestRefresh)
     end
 
+    if watchPet then
+        if e == "UNIT_HEALTH" or e == "UNIT_PET" then
+            local alive = UnitExists("pet") and not UnitIsDead("pet") or false
+            if e == "UNIT_HEALTH" and alive == watchedPetAlive then return end
+            watchedPetAlive = alive
+        elseif e == "PLAYER_TALENT_UPDATE" or e == "TRAIT_CONFIG_UPDATED" or e == "ACTIVE_COMBAT_CONFIG_CHANGED" then
+            EABR._fvHasDemonicPact = nil
+        end
+    end
+
     -- Talent/spec changes affect group aura tracking and form availability.
-    if e == "PLAYER_TALENT_UPDATE" or e == "TRAIT_CONFIG_UPDATED"
-       or e == "PLAYER_SPECIALIZATION_CHANGED" then
+    if not EABR.FOREVER and (e == "PLAYER_TALENT_UPDATE" or e == "TRAIT_CONFIG_UPDATED"
+       or e == "PLAYER_SPECIALIZATION_CHANGED") then
         EABR.ReevaluateOwnOtherAuraTracking()
     end
 
@@ -957,12 +968,25 @@ if EABR.FOREVER then
         end
     end
     function EABR.FvSyncPetEvent(want)
-        if want == (EABR._fvPetEv or false) then return end
-        EABR._fvPetEv = want
+        if want == (watchPet or false) then return end
+        watchPet = want
+        EABR._fvHasDemonicPact = nil
         if want then
+            watchedPetAlive = UnitExists("pet") and not UnitIsDead("pet") or false
             mainFrame:RegisterUnitEvent("UNIT_PET", "player")
+            mainFrame:RegisterUnitEvent("UNIT_HEALTH", "pet")
+            mainFrame:RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
+            mainFrame:RegisterEvent("PLAYER_TALENT_UPDATE")
+            mainFrame:RegisterEvent("TRAIT_CONFIG_UPDATED")
+            mainFrame:RegisterEvent("ACTIVE_COMBAT_CONFIG_CHANGED")
         else
+            watchedPetAlive = nil
             mainFrame:UnregisterEvent("UNIT_PET")
+            mainFrame:UnregisterEvent("UNIT_HEALTH")
+            mainFrame:UnregisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
+            mainFrame:UnregisterEvent("PLAYER_TALENT_UPDATE")
+            mainFrame:UnregisterEvent("TRAIT_CONFIG_UPDATED")
+            mainFrame:UnregisterEvent("ACTIVE_COMBAT_CONFIG_CHANGED")
         end
     end
     function EABR.FvSyncBagEvent(want)

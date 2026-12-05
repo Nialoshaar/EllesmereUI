@@ -2234,17 +2234,17 @@ initFrame:SetScript("OnEvent", function(self)
                     "Click the icon to apply one.", "weaponImbue")
                 imbueIdx = #selfSlots
             end
-            local sacrificeIdx
+            local demonIdx
             if class == "WARLOCK" then
-                selfSlots[#selfSlots + 1] = { type="toggle", text=_G._EABR_SpellName(18788, "Demonic Sacrifice"),
-                    tooltip="Needs the talent. Click the icon to summon the demon, then again to sacrifice it.",
-                    getValue=function() local f = FDB(); return f and f.demonicSacrifice == true end,
+                selfSlots[#selfSlots + 1] = { type="toggle", text="Warlock Demon",
+                    tooltip="Left-click for the next summon or sacrifice. With Action Picker enabled, right-click a summon to choose a demon.",
+                    getValue=function() return ns.ForeverDemonEnabled(FDB()) end,
                     setValue=function(v)
-                        local f = FDB(); if not f then return end; f.demonicSacrifice = v
+                        local f = FDB(); if not f then return end; f.warlockDemon = v
                         RefreshAll()
                         EllesmereUI:RefreshPage()
                     end }
-                sacrificeIdx = #selfSlots
+                demonIdx = #selfSlots
             end
             selfSlots[#selfSlots + 1] = { type="toggle", text="Gathering Tracking",
                 getValue=function() local f = FDB(); return f and f.gather == true end,
@@ -2284,19 +2284,31 @@ initFrame:SetScript("OnEvent", function(self)
                 if offHand then rows[2] = ClassChoiceRow(rogue and "Off Hand Poison" or "Off Hand Imbue", "weaponHands", "ohImbue", imbueValues, imbueOrder) end
                 BuildForeverConsumableCog(selfRegions[imbueIdx], imbueLabel, "weaponImbue", rows, "weapon")
             end
-            if sacrificeIdx then
-                local title = _G._EABR_SpellName(18788, "Demonic Sacrifice")
-                EllesmereUI.BuildInlineCog(selfRegions[sacrificeIdx], {
-                    title = title,
-                    disabled = function() local f = FDB(); return not (f and f.demonicSacrifice == true) end,
-                    disabledTooltip = title,
+            if demonIdx then
+                local activeValues, activeOrder = { auto = "Auto" }, { "auto" }
+                local sacrificeValues, sacrificeOrder = { none = "None", auto = "Auto" }, { "none", "auto" }
+                for _, demon in ipairs(ns.FvWarlockPets) do
+                    local name = _G._EABR_SpellName(demon.castSpell, demon.name)
+                    activeValues[demon.castSpell] = name
+                    activeOrder[#activeOrder + 1] = demon.castSpell
+                    sacrificeValues[demon.key] = name
+                    sacrificeOrder[#sacrificeOrder + 1] = demon.key
+                end
+                EllesmereUI.BuildInlineCog(selfRegions[demonIdx], {
+                    title = "Warlock Demon",
+                    disabled = function() return not ns.ForeverDemonEnabled(FDB()) end,
+                    disabledTooltip = "Warlock Demon",
                     rows = {
-                        { type="dropdown", label="Demon", ddWidth=200,
-                          tooltip="Auto sacrifices the demon that is out, else summons the Imp.",
-                          values={ auto = "Auto", imp = "Imp", voidwalker = "Voidwalker", succubus = "Succubus", felhunter = "Felhunter" },
-                          order={ "auto", "imp", "voidwalker", "succubus", "felhunter" },
-                          get=function() local f = FDB(); return f and f.sacrificeDemon or "auto" end,
-                          set=function(v) local f = FDB(); if f then f.sacrificeDemon = v ~= "auto" and v or nil; RefreshAll() end end },
+                        { type="dropdown", label="Active Demon", ddWidth=200,
+                          tooltip="Uses the first compatible known demon when set to Auto or when your choice would cancel your sacrifice buff.",
+                          values=activeValues, order=activeOrder,
+                          get=function() local f = FDB(); return f and f.missingPetDemon or "auto" end,
+                          set=function(v) local f = FDB(); if f then f.missingPetDemon = v ~= "auto" and v or nil; RefreshAll() end end },
+                        { type="dropdown", label="Demon to Sacrifice", ddWidth=200,
+                          tooltip="Requires Demonic Sacrifice. Auto uses the current demon if supported, then the first known choice.",
+                          values=sacrificeValues, order=sacrificeOrder,
+                          get=function() local f = FDB(); return f and ns.ForeverSacrificeChoice(f) or "none" end,
+                          set=function(v) local f = FDB(); if f then f.warlockSacrificeDemon = v; RefreshAll() end end },
                     },
                 })
             end

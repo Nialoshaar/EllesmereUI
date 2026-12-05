@@ -170,6 +170,7 @@ local function ShowIcon(iconIdx, m)
     local btn = GetOrCreateIcon(iconIdx)
     btn._dismissKey = m.dismissKey or nil
     btn._petCycleTotal = m.petCycleTotal or nil
+    btn._foreverPetPicker = m.foreverPetPicker
     btn._foreverWeapon = m.foreverWeapon
     btn._foreverFlask = m.foreverFlask
     btn._foreverFood = m.foreverFood
@@ -190,7 +191,8 @@ local function ShowIcon(iconIdx, m)
     -- same as the attribute writes below, so this only ever runs OOC.
     local receiver = EABR.IsReceiverRaidBuff(m) and not m.requestKey
     if not InCombat() then
-        local picker = m.foreverGroup or m.foreverFood or m.foreverWeapon or m.foreverFlask or m.foreverStatItems or m.campfireAddonPicker
+        local picker = m.foreverGroup or m.foreverPetPicker or m.foreverFood or m.foreverWeapon
+            or m.foreverFlask or m.foreverStatItems or m.campfireAddonPicker
         local pass = (receiver and 1 or 0) + ((m.petCycleTotal or picker) and 0 or 2)
         if btn._passButtons ~= pass then
             btn._passButtons = pass

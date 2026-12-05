@@ -761,31 +761,100 @@ function EABR.CollectMageArmor(missing, auraLock, ids)
     end
 end
 
--- Demonic Sacrifice: the click summons the chosen demon (Auto: the one out, else the Imp), then sacrifices it.
-function EABR.CollectDemonicSacrifice(missing, fo, auraLock)
-    local chosen = EABR.SACRIFICE_BUFFS[fo.sacrificeDemon] and fo.sacrificeDemon
-    local wanted = EABR.SACRIFICE_BUFFS[chosen or "all"]
-    if auraLock and not EABR.FvRanksReadable(wanted) then return end
-    if PlayerHasAuraByID(wanted) then return end
-    local petFamily
-    if UnitExists("pet") and not UnitIsDead("pet") then
-        local _, family = UnitCreatureFamily("pet")
-        -- Unreadable: which demon is out is unknown, so nothing is offered (a summon would replace it).
-        if isSecret(family) then return end
-        petFamily = family
+do
+    local function HasDemonicPact()
+        if Known(EABR.DEMONIC_PACT) then return true end
+        if EABR._fvHasDemonicPact ~= nil then return EABR._fvHasDemonicPact end
+        local configID = C_ClassTalents.GetActiveConfigID()
+        local config = configID and C_Traits.GetConfigInfo(configID)
+        local treeID = config and config.treeIDs[1]
+        local nodes = treeID and C_Traits.GetTreeNodes(treeID)
+        if not nodes or #nodes == 0 then return false end
+        -- Pact is passive. Read committed talents when it isn't in the spellbook.
+        for _, nodeID in ipairs(nodes) do
+            local node = C_Traits.GetNodeInfo(configID, nodeID)
+            local committed = node and node.entryIDsWithCommittedRanks
+            local entryID = committed and committed[1]
+            local entry = entryID and C_Traits.GetEntryInfo(configID, entryID)
+            local definition = entry and C_Traits.GetDefinitionInfo(entry.definitionID)
+            if definition and definition.spellID == EABR.DEMONIC_PACT then
+                EABR._fvHasDemonicPact = true
+                return true
+            end
+        end
+        EABR._fvHasDemonicPact = false
+        return false
     end
-    local demons = EABR.SACRIFICE_DEMONS
-    local target = demons[1]
-    for _, d in ipairs(demons) do
-        if (chosen and d.key == chosen) or (not chosen and d.family == petFamily) then
-            target = d
-            break
+
+    local function SacrificeTarget(choice, petFamily)
+        local first
+        for _, demon in ipairs(EABR.FV_WARLOCK_PETS) do
+            if Known(demon.castSpell) then
+                if choice == demon.key or (choice == "auto" and petFamily == demon.family) then
+                    return demon
+                end
+                first = first or demon
+            end
+        end
+        if choice == "auto" then return first end
+    end
+
+    local function ActiveDemon(savedDemon, sacrificeBuff)
+        local first
+        for _, demon in ipairs(EABR.FV_WARLOCK_PETS) do
+            if demon.buff ~= sacrificeBuff and Known(demon.castSpell) then
+                if demon.castSpell == savedDemon then return demon end
+                first = first or demon
+            end
         end
     end
-    if petFamily == target.family then
-        EABR.FvSpellEntry(missing, EABR.DEMONIC_SACRIFICE, "forever:demonicsacrifice")
-    elseif Known(target.summon) then
-        EABR.FvSpellEntry(missing, target.summon, "forever:demonicsacrifice")
+
+    function EABR.CollectForeverWarlockDemon(missing, fo, auraLock, pickerEnabled)
+        if IsMounted() then return end
+        if auraLock and not EABR.FvRanksReadable(EABR.SACRIFICE_BUFFS.all) then return end
+        local sacrificeBuff
+        for _, buff in ipairs(EABR.SACRIFICE_BUFFS.all) do
+            if PlayerHasAuraByID(EABR.SACRIFICE_BUFFS[buff]) then
+                sacrificeBuff = buff
+                break
+            end
+        end
+        if sacrificeBuff and not HasDemonicPact() then return end
+
+        local petUp = UnitExists("pet") and not UnitIsDead("pet")
+        local target
+        local choice = ns.ForeverSacrificeChoice(fo)
+        if not sacrificeBuff and choice ~= "none" and Known(EABR.DEMONIC_SACRIFICE) then
+            local petFamily
+            if petUp then
+                local _, family = UnitCreatureFamily("pet")
+                if isSecret(family) or not family then return end
+                petFamily = family
+            end
+            target = SacrificeTarget(choice, petFamily)
+            if target and target.family == petFamily then
+                local spell = EABR.DEMONIC_SACRIFICE
+                local macro = EABR.ForeverWarlockPetMacro(spell)
+                local entry = EABR.FvSpellEntry(missing, spell, "forever:warlockdemon")
+                entry.mode = macro and "macro" or "texture"
+                entry.texture = Tex(spell)
+                entry.macro = macro
+                return
+            end
+        end
+
+        if not target and petUp then return end
+        local demon = target or ActiveDemon(fo.missingPetDemon, sacrificeBuff)
+        if not demon then return end
+        local macro = EABR.ForeverWarlockPetMacro(demon.castSpell, target ~= nil)
+        local entry = EABR.FvSpellEntry(missing, demon.castSpell, "forever:warlockdemon", EllesmereUI.L(demon.name))
+        entry.texture = Tex(demon.castSpell) or 136218
+        entry.mode = macro and "macro" or "texture"
+        entry.macro = macro
+        if pickerEnabled then
+            entry.foreverPetPicker = target and "sacrifice" or sacrificeBuff or "active"
+        end
+        return first
     end
 end
 
@@ -2065,11 +2134,11 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
     if selfShows and fo.mageArmor and open and GetPlayerClass() == "MAGE" then
         EABR.CollectMageArmor(missing, auraLock, ids)
     end
-    local watchPet = selfShows and fo.demonicSacrifice and open and GetPlayerClass() == "WARLOCK"
-        and Known(EABR.DEMONIC_SACRIFICE) or false
-    EABR.FvSyncPetEvent(watchPet)
-    if watchPet then
-        EABR.CollectDemonicSacrifice(missing, fo, auraLock)
+    local wantDemon = selfShows and open and playerClass == "WARLOCK"
+        and ns.ForeverDemonEnabled(fo) and not _dismissedUntilLoad["forever:warlockdemon"] or false
+    EABR.FvSyncPetEvent(wantDemon)
+    if wantDemon then
+        EABR.CollectForeverWarlockDemon(missing, fo, auraLock, pickerEnabled)
     end
     -- The ticked class buffs, outside PvP; the custom spells and spell groups
     -- they cover stand down there (EABR.FvClassTracked).
