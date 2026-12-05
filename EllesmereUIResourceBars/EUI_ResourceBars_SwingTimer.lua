@@ -243,6 +243,21 @@ local function ShieldAware(cfg)
 end
 local function ShieldOff(cfg) return ShieldAware(cfg) and OffHandIsShield() end
 
+local RANGED_SLOT = INVSLOT_RANGED or 18
+local function WandAware(cfg)
+    return cfg and cfg.wandAsMainHand == true and cfg.showMH ~= false
+end
+
+local function WandAsMainHand(cfg)
+    if not WandAware(cfg) then return false end
+    local id = GetInventoryItemID("player", RANGED_SLOT)
+    if not Plain(id) then return nil end
+    if not id then return false end
+    local _, _, _, _, _, class, subclass = C_Item.GetItemInfoInstant(id)
+    if not (Plain(class) and Plain(subclass)) or not (class and subclass) then return nil end
+    return class == Enum.ItemClass.Weapon and subclass == Enum.ItemWeaponSubclass.Wand
+end
+
 -- Rows a queued attack shows on: Main Hand, plus Off Hand unless Queued On Main
 -- Hand Only is on.
 local function QueueRow(def, cfg) return def.queue or (def.melee and not cfg.queueMainHandOnly) end
@@ -251,7 +266,14 @@ local function QueueRow(def, cfg) return def.queue or (def.melee and not cfg.que
 -- when it is plain, else the last one known for that row (a swing of its type
 -- is proof too, see PLAYER_SWING). Nothing known yet reads as no row. Always
 -- Show Rows shows every ticked row; row._canSwing keeps the real answer.
-local function RowWanted(def, cfg, row)
+local function RowWanted(def, cfg, row, wandAsMainHand)
+    if wandAsMainHand then
+        if def.type == SWING.MainHand then return false end
+        if def.type == SWING.Ranged then
+            if row then row._canSwing = true end
+            return true
+        end
+    end
     if cfg and cfg[def.show] == false then return false end
     local can = CanSwing(def.type)
     if can == nil then
@@ -270,10 +292,11 @@ end
 local function ShownCount()
     if S.built then return math.max(S.shown, 1) end
     local cfg = P()
+    local wandAsMainHand = WandAsMainHand(cfg)
     local n = 0
-    for i = 1, #ROWS do if RowWanted(ROWS[i], cfg) then n = n + 1 end end
+    for i = 1, #ROWS do if RowWanted(ROWS[i], cfg, nil, wandAsMainHand) then n = n + 1 end end
     -- ROWS[1] / ROWS[2] = Main Hand / Off Hand
-    if cfg and cfg.combineHands and RowWanted(ROWS[1], cfg) and RowWanted(ROWS[2], cfg)
+    if cfg and cfg.combineHands and RowWanted(ROWS[1], cfg, nil, wandAsMainHand) and RowWanted(ROWS[2], cfg)
         and not ShieldOff(cfg) then
         n = n - 1
     end
@@ -1153,7 +1176,8 @@ local function Layout(cfg)
     local perType = PerType(cfg) and not S.sample
     local idx = 0
     for i = 1, #S.rows do
-        local row = S.rows[i]
+        -- Put the wand first when it takes the Main Hand row's place.
+        local row = S.rows[S.wandAsMainHand and (#S.rows + 1 - i) or i]
         if row:IsShown() then
             -- A row that is not drawn keeps running (a swing brings it back):
             -- it only turns invisible and gives up its slot.
@@ -1375,12 +1399,13 @@ end
 local function RefreshRows(cfg)
     cfg = cfg or P()
     if not (cfg and S.built) then return end
+    if S.wandAsMainHand == nil then S.wandAsMainHand = WandAsMainHand(cfg) end
     local wantRange = cfg.enabled and cfg.rangeCheck ~= false
     local mhShown, marked = false, false
     for i = 1, #S.rows do
         local row = S.rows[i]
         local def = row._def
-        local can = RowWanted(def, cfg, row)
+        local can = RowWanted(def, cfg, row, S.wandAsMainHand)
         ApplyRowLabel(row, cfg)
         if can then
             if not row:IsShown() then
@@ -1531,9 +1556,17 @@ shell:SetScript("OnEvent", function(self, event, a1, a2, a3)
         end
         UpdateRangeAll()
     else
-        -- WEAPON_SLOT_CHANGED / PLAYER_EQUIPMENT_CHANGED (off hand slot only) /
+        -- WEAPON_SLOT_CHANGED / PLAYER_EQUIPMENT_CHANGED (off hand or wand slot) /
         -- UNIT_ATTACK_SPEED / PLAYER_ENTERING_WORLD
-        if event == "PLAYER_EQUIPMENT_CHANGED" and a1 ~= OFFHAND_SLOT then return end
+        if event == "PLAYER_EQUIPMENT_CHANGED" then
+            if a1 == RANGED_SLOT and WandAware(cfg) then
+                S.wandAsMainHand = nil
+            elseif a1 ~= OFFHAND_SLOT or not ShieldAware(cfg) then
+                return
+            end
+        elseif event == "PLAYER_ENTERING_WORLD" then
+            S.wandAsMainHand = nil
+        end
         if RefreshRows(cfg) then RestyleMarked(cfg) end
         if TracksAttack(cfg) then
             -- A loading screen can end an attack without its edge reaching us.
@@ -1584,10 +1617,9 @@ local function ApplyQueueEvents(cfg)
     end
 end
 
--- Equipment changes matter only to the shield handling.
-local function ApplyShieldEvents(cfg)
+local function ApplyEquipmentEvents(cfg)
     if not S.events then return end
-    if ShieldAware(cfg) then
+    if ShieldAware(cfg) or WandAware(cfg) then
         shell:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
     else
         shell:UnregisterEvent("PLAYER_EQUIPMENT_CHANGED")
@@ -1687,7 +1719,7 @@ local function Arm(cfg)
     RegisterEvents()
     ApplyQueueEvents(cfg)
     ApplyActiveEvents(cfg)
-    ApplyShieldEvents(cfg)
+    ApplyEquipmentEvents(cfg)
     -- Highlight turned off with an attack queued: the paint below must clear it.
     if not QueueOn(cfg) then S.queued = false end
     -- Attack state: read once per enable, kept by the edges while on.
@@ -1843,6 +1875,7 @@ function ns.ST_Apply()
     -- Size and stack the rows BEFORE styling them: the textured border is a
     -- BackdropTemplate nine-slice keyed on first setup, and set up on a 0x0
     -- row it never paints (cast/GCD bars size first for the same reason).
+    S.wandAsMainHand = nil
     RefreshRows(cfg)
     ApplyPosition(cfg)
     ApplyLook(cfg)
