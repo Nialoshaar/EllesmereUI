@@ -169,12 +169,8 @@ initFrame:SetScript("OnEvent", function(self)
     ---------------------------------------------------------------------------
     --  Inline keybind button
     --
-    --  Binds the real EUI_RADIAL<n> action declared in Bindings.xml via
-    --  SetBinding/SaveBindings, rather than storing a key of our own and
-    --  routing it separately. That keeps ONE source of truth: this button and
-    --  Blizzard's Keybindings page edit the same binding, GetBindingKey keeps
-    --  driving ns.UpdateBindings, and the SaveBindings call fires
-    --  UPDATE_BINDINGS so the palette re-routes its override binding by itself.
+    --  By default this button edits the same binding as Blizzard's Keybindings
+    --  page. Override mode edits a separate hotkey stored on the action menu.
     --
     --  The button is the shared keybind capture button: it does its own
     --  listening -- left-click arms it, the next key press binds, right-click
@@ -258,6 +254,33 @@ initFrame:SetScript("OnEvent", function(self)
         local n = type(action) == "string" and tonumber(action:match("^" .. BINDING_PREFIX .. "(%d+)$"))
         if n and n >= 1 and n <= PaletteCount() then return n end
         return nil
+    end
+
+    local function OverrideOwner(chord, except)
+        if not chord then return nil end
+        for i = 1, PaletteCount() do
+            if i ~= except and ns.OverrideKey(i) == chord then return i end
+        end
+    end
+
+    local function ComplainKeyOwner(holder)
+        Complain(EllesmereUI.Lf("Quickdraw: that key already opens %1$s.", MenuName(holder)))
+    end
+
+    local function CanOverrideKey(palette, chord)
+        if not chord then return true end
+        if chord == Cfg("confirmKey") or chord == Cfg("cancelKey") then
+            Complain(EllesmereUI.L("Quickdraw: that key is already used to select or close an action menu."))
+            return false
+        end
+        local holder = PaletteOfAction(GetBindingAction(chord))
+        local conflict = OverrideOwner(chord, palette)
+            or (holder and holder ~= palette and not CanShareWith(palette, holder) and holder)
+        if conflict then
+            ComplainKeyOwner(conflict)
+            return false
+        end
+        return true
     end
 
     -- Menu idx takes on the key owner holds: the keys idx held stay with the
@@ -368,6 +391,21 @@ initFrame:SetScript("OnEvent", function(self)
             return
         end
 
+        local pal = PaletteRead(palette)
+        if pal and pal.overrideBinding == true then
+            if CanOverrideKey(palette, chord) then
+                pal.overrideKey = chord
+                Refresh()
+            end
+            return
+        end
+
+        local overrideHolder = OverrideOwner(chord, palette)
+        if overrideHolder and not ns.PalettesExclusive(palette, overrideHolder) then
+            ComplainKeyOwner(overrideHolder)
+            return
+        end
+
         local action = BINDING_PREFIX .. palette
         -- Only a real theft is worth either a dialog or a notice: an unbound
         -- chord takes nothing, and rebinding a palette to the key it already
@@ -427,9 +465,7 @@ initFrame:SetScript("OnEvent", function(self)
     end
 
     -- Keys can also change from Blizzard's Keybindings page or another addon.
-    -- The label is built from GetBindingKey, so without this the cached page
-    -- keeps showing the old key -- which would make the "one source of truth"
-    -- design only half-true in practice.
+    -- The cached page needs to pick up changes to those regular bindings.
     --
     -- Signature-guarded, and that guard is not an optimisation: UPDATE_BINDINGS
     -- fires on every override-binding registration anywhere in the suite (the
@@ -2928,6 +2964,8 @@ initFrame:SetScript("OnEvent", function(self)
             disabledTip = (spec and spec.disabledReason) or "the module",
             -- A menu sharing a key shows the key it shares.
             get = (spec and spec.read) or function()
+                local pal = PaletteRead(palette)
+                if pal and pal.overrideBinding == true then return ns.OverrideKey(palette) end
                 local k1, k2 = GetBindingKey(action)
                 if k1 or k2 then return k1, k2 end
                 local owner = ns.ShareOwner(palette)
@@ -3504,12 +3542,30 @@ initFrame:SetScript("OnEvent", function(self)
             -- bespoke controls attached below. The selector is the custom
             -- Profiles-style dropdown whose rows carry the inline rename and
             -- delete buttons (panel-session state, never captured); the
-            -- keybind button is the shared capture button, which does its
-            -- own listening and edits the real EUI_RADIAL<n> binding.
+            -- keybind button uses the shared capture widget.
             { type="label", text="Editing Action Menu" },
             { type="label", text="Action Menu Keybind" })
         BuildMenuSelector(row._leftRegion)
         BuildKeybindButton(row._rightRegion)
+        EllesmereUI.BuildInlineCog(row._rightRegion, {
+            title = "Action Menu Keybind",
+            disabled = Disabled, disabledTooltip = "the module",
+            rows = {
+                { type = "toggle", label = EllesmereUI.L("Override Default Bind"),
+                  tooltip = EllesmereUI.L("Set a separate hotkey here while keeping the original WoW binding saved. The override applies while this action menu is active."),
+                  get = function()
+                      local pal = PaletteRead()
+                      return pal and pal.overrideBinding == true or false
+                  end,
+                  set = function(v)
+                      local pal = Palette()
+                      if not pal then return end
+                      if v and not CanOverrideKey(editPalette, pal.overrideKey) then return end
+                      pal.overrideBinding = v or nil
+                      Refresh()
+                  end },
+            },
+        })
         y = y - h
 
         -- The Select Key, then the switch that needs it: the key is the
@@ -3550,6 +3606,11 @@ initFrame:SetScript("OnEvent", function(self)
             -- RefreshPage as well as Refresh: Toggle Menu Open beside this
             -- takes its disabled state from whether a key is bound.
             commit = function(chord)
+                local holder = OverrideOwner(chord)
+                if holder then
+                    ComplainKeyOwner(holder)
+                    return
+                end
                 Set("confirmKey", chord or "")
                 Refresh()
                 EllesmereUI:RefreshPage()
@@ -3591,6 +3652,11 @@ initFrame:SetScript("OnEvent", function(self)
                     if chord then
                         if chord == Cfg("confirmKey") then
                             Complain("Quickdraw: that key is already the Toggled Menu Select Action.")
+                            return
+                        end
+                        local holder = OverrideOwner(chord)
+                        if holder then
+                            ComplainKeyOwner(holder)
                             return
                         end
                         for i = 1, (Cfg("paletteCount") or 1) do

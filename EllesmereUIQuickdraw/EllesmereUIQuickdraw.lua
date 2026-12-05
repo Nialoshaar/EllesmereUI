@@ -880,6 +880,12 @@ function ns.ShareOwner(index)
     return owner
 end
 
+function ns.OverrideKey(index)
+    local palette = ReadPalette(index)
+    local key = palette and palette.overrideBinding == true and palette.overrideKey
+    if type(key) == "string" and key ~= "" and key ~= "ESCAPE" then return key end
+end
+
 -- p is the palette view the caller draws from (self:P()) -- the color keys
 -- are per-menu appearance. Falls back to the profile for a caller with none.
 local function SelectColor(p)

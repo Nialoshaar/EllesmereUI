@@ -801,18 +801,19 @@ end
 -- binding signature. They belong in it: a combination the player later binds to
 -- something else has to be handed straight back, and UPDATE_BINDINGS is the
 -- only notice of that arriving.
-local function ModifierSig(key)
+local function ModifierSig(key, confirmKey, cancelKey)
     if not key then return "" end
     local base, out = BaseKey(key), "|"
     for i = 1, #MOD_COMBOS do
-        out = out .. (KeyIsFree(MOD_COMBOS[i] .. base) and "1" or "0")
+        local chord = MOD_COMBOS[i] .. base
+        out = out .. ((chord ~= confirmKey and chord ~= cancelKey and KeyIsFree(chord)) and "1" or "0")
     end
     return out
 end
 
 -- `claimed` carries the keys already spoken for across the whole pass, so no
 -- palette's variant can land on top of a key another palette was given.
-local function BindWithModifiers(name, key, claimed)
+local function BindWithModifiers(name, key, claimed, confirmKey, cancelKey)
     if not key then return end
     local base = BaseKey(key)
     -- What the player is already holding to press this key at all. Only
@@ -835,7 +836,7 @@ local function BindWithModifiers(name, key, claimed)
            and (not ctrl  or combo:find("CTRL-",  1, true))
            and (not shift or combo:find("SHIFT-", 1, true)) then
             local k = combo .. base
-            if not claimed[k] and KeyIsFree(k) then
+            if not claimed[k] and k ~= confirmKey and k ~= cancelKey and KeyIsFree(k) then
                 SetOverrideBindingClick(bindOwner, false, k, name)
                 claimed[k] = true
             end
@@ -855,6 +856,13 @@ local function KeyTarget(i, count)
     return nil
 end
 
+local function ActiveOverrideKey(p, i)
+    local key = ns.OverrideKey(i)
+    if key and key ~= p.confirmKey and key ~= p.cancelKey and ns.PaletteActive(i) then
+        return key
+    end
+end
+
 -- ClearOverrideBindings / SetOverrideBindingClick are protected, so a combat
 -- refresh is deferred to PLAYER_REGEN_ENABLED. Nothing is lost by waiting:
 -- the bindings already in place keep working until then.
@@ -872,12 +880,18 @@ function ns.UpdateBindings()
 
     local sig = p.enabled and "on" or "off"
     local count = PaletteCount()
+    local hasOverrides
     for i = 1, count do
         local k1, k2 = GetBindingKey(BINDING_PREFIX .. i)
         sig = sig .. "|" .. (k1 or "") .. "/" .. (k2 or "")
         sig = sig .. ModifierSig(k1) .. ModifierSig(k2)
         -- Which palette the keys open this spec
         if k1 or k2 then sig = sig .. ">" .. (KeyTarget(i, count) or 0) end
+        local override = p.enabled and ActiveOverrideKey(p, i)
+        if override then
+            hasOverrides = true
+            sig = sig .. "!" .. override .. ModifierSig(override, p.confirmKey, p.cancelKey)
+        end
     end
     if sig == bindingSig then return end
 
@@ -900,10 +914,7 @@ function ns.UpdateBindings()
     -- button, so the ones left unbound cost no attribute writes either -- their
     -- entries still reach the sandbox through whichever palette nests them.
     --
-    -- Two passes, and the order is what makes them right: every key the player
-    -- actually chose is placed first, so a modifier variant one palette would
-    -- like can never land on top of a key another palette was GIVEN, whichever
-    -- order the two palettes come in.
+    -- Install explicit overrides first, then regular keys, then spare modifiers.
     --
     -- `claimed` is built here rather than kept and wiped: every
     -- SetOverrideBindingClick below fires UPDATE_BINDINGS, which re-enters this
@@ -919,6 +930,17 @@ function ns.UpdateBindings()
     -- for the second pass.
     local built = false
     local claimed, targets = {}, {}
+    if hasOverrides then
+        for i = 1, count do
+            local key = ActiveOverrideKey(p, i)
+            if key and not claimed[key] then
+                built = built or not secureButtons[i]
+                local name = GetSecureButton(i):GetName()
+                SetOverrideBindingClick(bindOwner, true, key, name)
+                claimed[key] = i
+            end
+        end
+    end
     for i = 1, count do
         local k1, k2 = GetBindingKey(BINDING_PREFIX .. i)
         local target = (k1 or k2) and KeyTarget(i, count)
@@ -926,23 +948,27 @@ function ns.UpdateBindings()
             targets[i] = target
             built = built or not secureButtons[target]
             local name = GetSecureButton(target):GetName()
-            if k1 then
+            if k1 and not claimed[k1] then
                 SetOverrideBindingClick(bindOwner, false, k1, name)
-                claimed[k1] = true
+                claimed[k1] = target
             end
-            if k2 then
+            if k2 and not claimed[k2] then
                 SetOverrideBindingClick(bindOwner, false, k2, name)
-                claimed[k2] = true
+                claimed[k2] = target
             end
         end
     end
     for i = 1, count do
+        local override = hasOverrides and ActiveOverrideKey(p, i)
+        if override and claimed[override] == i then
+            BindWithModifiers(secureButtons[i]:GetName(), override, claimed, p.confirmKey, p.cancelKey)
+        end
         local target = targets[i]
         if target then
             local k1, k2 = GetBindingKey(BINDING_PREFIX .. i)
             local name = secureButtons[target]:GetName()
-            BindWithModifiers(name, k1, claimed)
-            BindWithModifiers(name, k2, claimed)
+            if claimed[k1] == target then BindWithModifiers(name, k1, claimed) end
+            if claimed[k2] == target then BindWithModifiers(name, k2, claimed) end
         end
     end
 
