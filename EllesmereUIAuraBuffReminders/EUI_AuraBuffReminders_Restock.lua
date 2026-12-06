@@ -508,7 +508,7 @@ function I.FindAuctionRestockShortage(restock, searched, requested, onlyKey, vis
                     end
                 end
             end
-            visit(key, label, itemID, need, candidates)
+            visit(key, label, itemID, need, candidates, oilBottleUses[itemID] ~= nil)
             return
         end
         return key, label, itemID, count, minimum, need

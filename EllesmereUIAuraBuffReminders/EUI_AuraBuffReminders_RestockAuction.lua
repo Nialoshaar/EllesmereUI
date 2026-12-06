@@ -1,12 +1,14 @@
 if EUI_CLIENT_BLOCKED then return end
 
-local _, ns = ...
+local addonName, ns = ...
 local I = ns._abrInternals
 if not I or I.broken or not I.EABR.FOREVER then return end
 
 local dock, launcher, host, loader, enabled, windowSkin
 local settings, restock
 local CloseRestock, CloseDialog, RefreshLauncher, RefreshFamilySections, OnFamilyEvent
+local PrepareSelected, UpdateRestockActions, SyncPurchaseButton
+local securePurchaseButton, hookedBuyouts = nil, {}
 local familyState
 local presetKeys, presetItems, hasPresetResults, sortOrder, reverseSort
 local sortButtons = {}
@@ -31,11 +33,15 @@ end
 
 local function CanSearch()
     if not host.BrowseResultsFrame or not host.BrowseResultsFrame:IsVisible() then
-        dock.status:SetText(EllesmereUI.L("Open the Auction House Buy list to search."))
+        if not restock then
+            dock.status:SetText(EllesmereUI.L("Open the Auction House Buy list to search."))
+        end
         return false
     end
     if not C_AuctionHouse.IsThrottledMessageSystemReady() then
-        dock.status:SetText(EllesmereUI.L("Auction House is busy. Try again."))
+        if not restock then
+            dock.status:SetText(EllesmereUI.L("Auction House is busy. Try again."))
+        end
         return false
     end
     return true
@@ -161,7 +167,6 @@ local function RefreshSortButtons()
 end
 
 local function SendSearch(keys, items)
-    SelectConsumablesCategory()
     presetKeys, presetItems = keys, items
     hasPresetResults, sortOrder, reverseSort = false, nil, nil
     dock.status:SetText("")
@@ -187,6 +192,7 @@ local function SearchFamily(button)
         button.itemKeys, button.itemIDs = keys, items
     end
     if #button.itemKeys == 0 then return end
+    SelectConsumablesCategory()
     SendSearch(button.itemKeys, button.itemIDs)
 end
 
@@ -200,14 +206,22 @@ local ITEM_DATA = "ITEM_DATA_LOAD_RESULT"
 local BAG_UPDATE = "BAG_UPDATE_DELAYED"
 local PLAYER_LEVEL = "PLAYER_LEVEL_UP"
 local COMMODITY_PURCHASED = "COMMODITY_PURCHASED"
+local COMMODITY_SUCCEEDED = "COMMODITY_PURCHASE_SUCCEEDED"
 local ITEM_PURCHASED = "AUCTION_HOUSE_PURCHASE_COMPLETED"
-local DOCK_WIDTH = 264
+local PRICE_UPDATED = "COMMODITY_PRICE_UPDATED"
+local PRICE_UNAVAILABLE = "COMMODITY_PRICE_UNAVAILABLE"
+local PURCHASE_FAILED = "COMMODITY_PURCHASE_FAILED"
+local ACTION_BLOCKED = "ADDON_ACTION_BLOCKED"
+local ACTION_FORBIDDEN = "ADDON_ACTION_FORBIDDEN"
+local DOCK_WIDTH = 322
 local CONTENT_WIDTH = DOCK_WIDTH - 28
 local BUTTON_WIDTH = DOCK_WIDTH - 20
-local REVIEW_BUTTON_WIDTH = (BUTTON_WIDTH - 6) / 2
+local REVIEW_SKIP_WIDTH, REVIEW_CANCEL_WIDTH = 66, 62
+local REVIEW_BUTTON_GAP = 6
+local REVIEW_BUTTON_WIDTH = BUTTON_WIDTH - REVIEW_SKIP_WIDTH - REVIEW_CANCEL_WIDTH - 2 * REVIEW_BUTTON_GAP
 local ROW_HEIGHT = 40
 local BROWSE_TOP, BROWSE_BOTTOM = 37, 70
-local REVIEW_TOP, REVIEW_BOTTOM = 70, 70
+local REVIEW_TOP, REVIEW_BOTTOM = 37, 70
 
 local function SizePurchaseWindow(contentHeight, chromeHeight)
     local maximum = host:GetHeight() * host:GetEffectiveScale() / dock:GetEffectiveScale()
@@ -241,7 +255,7 @@ local function SetActionEnabled(button, enabled)
     button.restockEnabled = enabled
     button:SetEnabled(enabled)
     button:SetAlpha((enabled or windowSkin) and 1 or 0.45)
-    if button == dock.buyButton and windowSkin then
+    if button == dock.reviewSearchButton and windowSkin then
         local fill = windowSkin.GetFFD(button).bg
         if enabled then
             local r, g, b = EllesmereUI.GetAccentColor()
@@ -256,22 +270,35 @@ local function SetActionEnabled(button, enabled)
     end
 end
 
-local function UpdateRestockActions()
+local function IsReviewPricing(state)
+    return state.selected == 0 or state.pending or state.retry or state.entries[state.quoteIndex] ~= nil
+        or state.preparingCommodity or state.preparingItem
+end
+
+local function RefreshRestockTotal()
+    dock.restockTotal:SetText(IsReviewPricing(restock) and "" or C_CurrencyInfo.GetCoinTextureString(restock.total))
+end
+
+UpdateRestockActions = function()
     local entry = restock.entries[restock.selected]
-    SetActionEnabled(dock.buyButton, entry and entry.total and not restock.pending and not restock.checkout)
-    SetActionEnabled(dock.nextButton, entry and not restock.checkout)
+    SyncPurchaseButton()
+    RefreshRestockTotal()
+    SetActionEnabled(dock.nextButton, entry and not restock.preparingListing
+        and not IsReviewPricing(restock) and not restock.submitting)
 end
 
 local function UpdateRestockTotal(costChange)
     restock.total = restock.total + costChange
-    dock.restockTotal:SetText(C_CurrencyInfo.GetCoinTextureString(restock.total))
+    RefreshRestockTotal()
 end
 
 local function SetRowQuote(entry)
-    entry.row.name:SetText(EllesmereUI.Lf("%1$s x%2$d", entry.name, entry.quantity or entry.need))
+    entry.row.name:SetText(entry.lastBottle and entry.name
+        or EllesmereUI.Lf("%1$s x%2$d", entry.name, entry.quantity or entry.need))
     local text
     if entry.total then
         text = C_CurrencyInfo.GetCoinTextureString(entry.total)
+        if entry.lastBottle and not entry.auctionID then text = "~" .. text end
     elseif entry.failed then
         text = ERR_AUCTION_DATABASE_ERROR
     elseif entry.unpriced then
@@ -295,6 +322,7 @@ local function SelectNextEntry()
     end
     state.selected = state.selected + 1
     local entry = state.entries[state.selected]
+    state.preparingListing = entry ~= nil
     if entry then
         entry.row.accent:Show()
         entry.row.highlight:Show()
@@ -306,8 +334,6 @@ local function SelectNextEntry()
         elseif top + ROW_HEIGHT > offset + scroll:GetHeight() then
             dock.restockScrollTo(top + ROW_HEIGHT - scroll:GetHeight())
         end
-    elseif previous then
-        dock.status:SetText(EllesmereUI.L("Restock review complete."))
     end
     UpdateRestockActions()
 end
@@ -320,10 +346,108 @@ local function StopQuoteEvents()
     dock:UnregisterEvent(QUOTE_ERROR)
 end
 
-local function StopCheckout()
+local function CanConcealFrame(frame)
+    return frame and not frame:IsForbidden() and not frame:IsProtected()
+        and (not frame.HasAccessConstraints or not frame:HasAccessConstraints())
+end
+
+local function ConcealFrame(frame, lower)
+    local presentation = { frame = frame, alpha = frame:GetAlpha(), strata = lower and frame:GetFrameStrata() }
+    frame:SetAlpha(0)
+    if lower then frame:SetFrameStrata("BACKGROUND") end
+    return presentation
+end
+
+local function RestoreFrame(presentation)
+    if not presentation then return end
+    local frame = presentation.frame
+    if not CanConcealFrame(frame) then return end
+    if presentation.strata then frame:SetFrameStrata(presentation.strata) end
+    frame:SetAlpha(presentation.alpha)
+end
+
+local function RestoreCommodityPresentation(state, leaveNativeView)
+    local presentation = state.commodityPresentation
+    if not presentation or presentation.restoring then return end
+    if InCombatLockdown() then
+        EllesmereUI.CombatQueue.Defer("RestockCommodityPresentation", function() RestoreCommodityPresentation(state, leaveNativeView) end)
+        return
+    end
+    presentation.restoring = true
+    local buyDialog = presentation.dialog and presentation.dialog.frame
+    if CanConcealFrame(buyDialog) and buyDialog:IsShown() then buyDialog:Hide() end
+    local view = presentation.view.frame
+    if not leaveNativeView and CanConcealFrame(view) and view:IsShown() then view:Hide() end
+    RestoreFrame(presentation.overlay)
+    RestoreFrame(presentation.dialog)
+    RestoreFrame(presentation.view)
+    state.commodityPresentation = nil
+end
+
+local function RestoreItemBuyout(state, close)
+    local presentation = state.itemBuyoutPresentation
+    if not presentation then return end
+    if InCombatLockdown() then
+        EllesmereUI.CombatQueue.Defer("RestockItemBuyoutDialog", function() RestoreItemBuyout(state, close) end)
+        return
+    end
+    state.itemBuyoutPresentation = nil
+    local dialog = presentation.frame
+    if close and CanConcealFrame(dialog) and dialog:IsShown()
+        and dialog.which == "BUYOUT_AUCTION" and dialog.data == presentation.data then
+        dialog:Hide()
+    end
+    RestoreFrame(presentation)
+end
+
+local function PresentCommodityInBrowse(state, view, entry)
+    if state.useNativeCommodityPage or view:IsShown() or not view.SetItemIDAndPrice or not CanConcealFrame(view)
+        or not CanConcealFrame(host.BuyDialog) or host.BuyDialog:IsShown()
+        or not CanConcealFrame(host.DialogOverlay) then return false end
+
+    local presentation = { view = ConcealFrame(view, true) }
+    state.commodityPresentation = presentation
+    view:SetItemIDAndPrice(entry.itemID, entry.minPrice or entry.total)
+    view:Show()
+    return true
+end
+
+local function StopListingWatch()
+    if not restock.listing then return end
+    restock.listing, restock.submitting, restock.confirmationPrice = nil, nil, nil
+    restock.requestingCommodityQuote, restock.commodityPurchase = nil, nil
+    restock.requestingItemBuyout = nil
+    RestoreCommodityPresentation(restock)
+    RestoreItemBuyout(restock, true)
+    if restock.preparingCommodity then
+        restock.preparingCommodity, restock.commodityUpdated = nil, nil
+        StopQuoteEvents()
+        dock:UnregisterEvent(QUOTE_READY)
+    end
+    if restock.preparingItem then
+        restock.preparingItem = nil
+        StopQuoteEvents()
+    end
     dock:UnregisterEvent(COMMODITY_PURCHASED)
+    dock:UnregisterEvent(COMMODITY_SUCCEEDED)
     dock:UnregisterEvent(ITEM_PURCHASED)
-    restock.checkout = nil
+    dock:UnregisterEvent(PRICE_UPDATED)
+    dock:UnregisterEvent(PRICE_UNAVAILABLE)
+    dock:UnregisterEvent(PURCHASE_FAILED)
+    dock:UnregisterEvent(QUOTE_ERROR)
+    dock:UnregisterEvent(ACTION_BLOCKED)
+    dock:UnregisterEvent(ACTION_FORBIDDEN)
+    dock:UnregisterEvent("PLAYER_MONEY")
+    SyncPurchaseButton()
+end
+
+local function ReturnToBrowse()
+    if not host:IsVisible() or InCombatLockdown() or host:IsProtected()
+        or not host.SetDisplayMode or not AuctionHouseFrameDisplayMode then return end
+    local commodities, items = host.CommoditiesBuyFrame, host.ItemBuyFrame
+    if (commodities and commodities:IsVisible()) or (items and items:IsVisible()) then
+        host:SetDisplayMode(AuctionHouseFrameDisplayMode.Buy)
+    end
 end
 
 local function StopFamilyUpdates()
@@ -336,7 +460,8 @@ end
 
 CloseRestock = function()
     if not restock then return end
-    StopCheckout()
+    local wasShowingListing = restock.listing ~= nil
+    StopListingWatch()
     restock = nil
     StopQuoteEvents()
     dock:UnregisterEvent(QUOTE_READY)
@@ -348,12 +473,13 @@ CloseRestock = function()
     dock.status:SetPoint("BOTTOMLEFT", 10, 43)
     dock.status:SetPoint("BOTTOMRIGHT", -10, 43)
     dock.status:SetText("")
+    if wasShowingListing then ReturnToBrowse() end
     if enabled and dock:IsShown() and host:IsVisible() then RefreshFamilySections() end
 end
 
 local function PumpQuotes()
     local state = restock
-    if not state or state.paused or state.pumping or state.pending or state.checkout or not host.BrowseResultsFrame:IsVisible() then return end
+    if not state or state.paused or state.pumping or state.pending or state.listing or not host.BrowseResultsFrame:IsVisible() then return end
     state.pumping = true
     while restock == state and not state.pending and not state.paused do
         local entry = state.retry or state.entries[state.quoteIndex]
@@ -366,7 +492,7 @@ local function PumpQuotes()
         if state.retry then
             state.retry = nil
         else
-            state.quoteIndex = state.quoteIndex + 1
+            state.quoteIndex = (entry.lastBottle or state.quoteIndex) + 1
         end
         local itemID = entry.candidates and entry.candidates[entry.candidateIndex or 1] or entry.preferredID
         local itemKey = C_AuctionHouse.MakeItemKey(itemID)
@@ -377,10 +503,59 @@ local function PumpQuotes()
         dock:RegisterEvent(ITEM_RESULTS)
         dock:RegisterEvent(QUOTE_DROPPED)
         dock:RegisterEvent(QUOTE_ERROR)
-        C_AuctionHouse.SendSearchQuery(itemKey, state.sorts, false)
+        local info = C_AuctionHouse.GetItemKeyInfo(itemKey)
+        local sorts = info and not info.isCommodity and state.itemSorts or state.sorts
+        C_AuctionHouse.SendSearchQuery(itemKey, sorts, false)
     end
     state.pumping = nil
-    if restock == state then UpdateRestockActions() end
+    if restock == state then
+        if not IsReviewPricing(state) then PrepareSelected() end
+        if restock == state then UpdateRestockActions() end
+    end
+end
+
+local function FindItemBuyout(key, need, priceLevels)
+    local best, bestQuantity, bestUnitPrice
+    -- For unstackable items, the row can show several available at the same price.
+    local singleItem = C_Item.GetItemMaxStackSizeByID(key.itemID) == 1
+    local count = C_AuctionHouse.GetNumItemSearchResults(key)
+    for i = 1, count do
+        local row = C_AuctionHouse.GetItemSearchResultInfo(key, i)
+        if row and row.auctionID and row.auctionID > 0 and row.quantity > 0
+            and row.buyoutAmount and row.buyoutAmount > 0 and not row.containsOwnerItem and not row.containsAccountItem then
+            local quantity = singleItem and 1 or row.quantity
+            if priceLevels then priceLevels[#priceLevels + 1] = row end
+            if quantity <= need then
+                local unitPrice = row.buyoutAmount / quantity
+                if not best or unitPrice < bestUnitPrice or (unitPrice == bestUnitPrice and quantity > bestQuantity) then
+                    best, bestQuantity, bestUnitPrice = row, quantity, unitPrice
+                end
+            end
+        end
+    end
+    return best, count, bestQuantity
+end
+
+local function UpdateOilQuotes(state, entry, key, priceLevels, selected)
+    table.sort(priceLevels, function(a, b) return a.buyoutAmount < b.buyoutAmount end)
+    local levelIndex, usedAtPrice, costChange = 1, 0, 0
+    for i = entry.index, entry.lastBottle do
+        local bottle = state.entries[i]
+        local level = priceLevels[levelIndex]
+        local cost = level and level.buyoutAmount
+        costChange = costChange + (cost or 0) - (bottle.total or 0)
+        bottle.itemKey, bottle.quantity, bottle.total, bottle.quoted = key, cost and 1, cost, true
+        bottle.failed = nil
+        bottle.auctionID = i == entry.index and selected and selected.auctionID or nil
+        SetRowQuote(bottle)
+        if level then
+            usedAtPrice = usedAtPrice + 1
+            if usedAtPrice == level.quantity then
+                levelIndex, usedAtPrice = levelIndex + 1, 0
+            end
+        end
+    end
+    UpdateRestockTotal(costChange)
 end
 
 local function ReadQuote(entry, commodity, key)
@@ -389,7 +564,7 @@ local function ReadQuote(entry, commodity, key)
         if first then
             local quantity, total = AuctionHouseUtil.AggregateSearchResultsByQuantity(entry.itemID, entry.need)
             if quantity > 0 and total > 0 then
-                entry.commodity, entry.quantity, entry.total, entry.minPrice = true, quantity, total, first.unitPrice
+                entry.quantity, entry.total, entry.commodity, entry.minPrice = quantity, total, true, first.unitPrice
                 return true
             end
         end
@@ -398,21 +573,15 @@ local function ReadQuote(entry, commodity, key)
         return true
     end
 
-    -- Individual auctions are bought as a single listing in Blizzard's Item Buy view.
-    local best
-    local count = C_AuctionHouse.GetNumItemSearchResults(key)
-    for i = 1, count do
-        local row = C_AuctionHouse.GetItemSearchResultInfo(key, i)
-        if row and row.quantity > 0 and row.quantity <= entry.need and row.buyoutAmount and row.buyoutAmount > 0
-            and not row.containsOwnerItem and not row.containsAccountItem
-            and (not best or row.quantity > best.quantity
-                or (row.quantity == best.quantity and row.buyoutAmount < best.buyoutAmount)) then
-            best = row
-        end
+    local priceLevels = entry.entry and entry.entry.lastBottle and {}
+    local best, count, quantity = FindItemBuyout(key, entry.need, priceLevels)
+    if priceLevels then
+        if count == 0 and not C_AuctionHouse.HasFullItemSearchResults(key) then return false end
+        entry.priceLevels, entry.itemKey = priceLevels, key
+        return true
     end
     if best then
-        entry.itemKey = key
-        entry.quantity, entry.total, entry.minPrice, entry.auctionID = best.quantity, best.buyoutAmount, best.buyoutAmount, best.auctionID
+        entry.quantity, entry.total, entry.auctionID, entry.itemKey = quantity, best.buyoutAmount, best.auctionID, key
     elseif count > 0 then
         entry.unpriced = true
     else
@@ -509,10 +678,11 @@ local function CollectRestockEntries()
         local byID = {}
         entries = {}
         local _, pending = I.FindAuctionRestockShortage(settings, state.ignored, state.requested, nil,
-            function(key, label, itemID, need, candidates)
+            function(_, label, itemID, need, candidates, isOil)
                 local entry = byID[itemID]
                 if not entry then
-                    entry = { label = label, itemID = itemID, preferredID = itemID, need = need, keys = {}, candidates = candidates }
+                    entry = { label = label, itemID = itemID, preferredID = itemID, need = need, candidates = candidates }
+                    entry.splitOil = isOil and C_Item.GetItemMaxStackSizeByID(itemID) == 1
                     byID[itemID] = entry
                     entries[#entries + 1] = entry
                 elseif entry.candidates then
@@ -524,7 +694,6 @@ local function CollectRestockEntries()
                     end
                 end
                 entry.need = math.max(entry.need, need)
-                entry.keys[#entry.keys + 1] = key
             end)
         loading = pending
     until not state.rescan
@@ -535,11 +704,328 @@ local function CollectRestockEntries()
         return
     end
     dock:UnregisterEvent(ITEM_DATA)
-    state.entries = entries
-    BuildRestockRows(entries)
+    local rows = state.entries
+    for _, entry in ipairs(entries) do
+        if entry.splitOil then
+            local lastBottle = #rows + entry.need
+            for _ = 1, entry.need do
+                rows[#rows + 1] = {
+                    label = entry.label, itemID = entry.itemID, preferredID = entry.itemID, need = 1,
+                    lastBottle = lastBottle,
+                }
+            end
+        else
+            rows[#rows + 1] = entry
+        end
+    end
+    BuildRestockRows(rows)
     dock.status:SetText(#entries == 0 and EllesmereUI.L("No Restock shortages.") or "")
     SelectNextEntry()
     PumpQuotes()
+end
+
+local function RequestSelectedCommodity(state)
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() then
+        dock:RegisterEvent(QUOTE_READY)
+        return
+    end
+    dock:UnregisterEvent(QUOTE_READY)
+    state.preparingCommodity = "search"
+    dock:RegisterEvent(COMMODITY_RESULTS)
+    dock:RegisterEvent(COMMODITY_RECEIVED)
+    dock:RegisterEvent(QUOTE_ERROR)
+    dock:RegisterEvent(QUOTE_DROPPED)
+    C_AuctionHouse.RefreshCommoditySearchResults(state.listing.itemID)
+end
+
+local function ApplyPreparedQuantity(state)
+    if restock ~= state or state.preparingCommodity ~= "received" then return end
+    local entry = state.listing
+    StopQuoteEvents()
+    state.preparingCommodity, state.commodityUpdated = nil, nil
+    local view = host.CommoditiesBuyFrame
+    local display = view.BuyDisplay
+    if not view:IsVisible() or InCombatLockdown() or view:IsProtected() or display:IsProtected()
+        or not display.resultsLoaded or display:GetItemID() ~= entry.itemID then return end
+    host:TriggerEvent(AuctionHouseFrameMixin.Event.CommoditiesQuantitySelectionChanged, entry.need)
+    local quantity, total = display:GetQuantitySelected(), display.TotalPrice:GetAmount()
+    if entry.total then UpdateRestockTotal(-entry.total) end
+    entry.quantity, entry.total = nil, nil
+    if quantity > 0 and total > 0 then
+        entry.quantity, entry.total = quantity, total
+        UpdateRestockTotal(total)
+    end
+    SetRowQuote(entry)
+    UpdateRestockActions()
+end
+
+local function ApplyPreparedItem(state, entry)
+    if restock ~= state or state.listing ~= entry or state.preparingItem ~= "received" then return end
+    if InCombatLockdown() then
+        EllesmereUI.CombatQueue.Defer("RestockItemBuyout", function() ApplyPreparedItem(state, entry) end)
+        return
+    end
+    local view = host.ItemBuyFrame
+    if not view:IsVisible() or view:IsProtected() or view.ItemList:IsProtected() then return end
+
+    local priceLevels = entry.lastBottle and {}
+    local best, count, quantity = FindItemBuyout(entry.itemKey, entry.need, priceLevels)
+    if not best and count == 0 and not C_AuctionHouse.HasFullItemSearchResults(entry.itemKey) then
+        state.preparingItem = "search"
+        return
+    end
+    if priceLevels then
+        UpdateOilQuotes(state, entry, entry.itemKey, priceLevels, best)
+    elseif best then
+        UpdateRestockTotal(best.buyoutAmount - entry.total)
+        entry.quantity, entry.total, entry.auctionID = quantity, best.buyoutAmount, best.auctionID
+        SetRowQuote(entry)
+    else
+        UpdateRestockTotal(-entry.total)
+        entry.quantity, entry.total, entry.auctionID = nil, nil, nil
+        entry.unpriced = count > 0
+        SetRowQuote(entry)
+    end
+    if not best then
+        StopListingWatch()
+        ReturnToBrowse()
+        PumpQuotes()
+        return
+    end
+
+    view.ItemList:SetSelectedEntry(best)
+    state.preparingItem = nil
+    dock:UnregisterEvent(ITEM_RESULTS)
+    dock:UnregisterEvent(QUOTE_DROPPED)
+    UpdateRestockActions()
+end
+
+local function PauseReviewPricing(state, entry)
+    state.paused, state.retry, state.pending = true, entry, nil
+    StopQuoteEvents()
+    if entry.total then UpdateRestockTotal(-entry.total) end
+    entry.failed, entry.quantity, entry.total = true, nil, nil
+    SetRowQuote(entry)
+    UpdateRestockActions()
+end
+
+local function ContinueAfterPurchase(state, entry, quantity)
+    state.preparingListing = true
+    StopListingWatch()
+    if quantity < entry.need then
+        if entry.total then UpdateRestockTotal(-entry.total) end
+        entry.need = entry.need - quantity
+        entry.quantity, entry.total, entry.quoted = nil, nil, nil
+        entry.failed, entry.unpriced, entry.auctionID = nil, nil, nil
+        state.retry = entry
+        SetRowQuote(entry)
+        UpdateRestockActions()
+    else
+        SelectNextEntry()
+    end
+    -- Let the native dialog finish its own success and refresh handlers first.
+    C_Timer.After(0, function()
+        if restock ~= state then return end
+        ReturnToBrowse()
+        PumpQuotes()
+    end)
+end
+
+local function GetPurchaseTarget(state)
+    local entry = state and state.listing
+    if not entry or state.paused or IsReviewPricing(state) or state.submitting or state.delegationBlocked
+        or not entry.total or InCombatLockdown() or not host:IsVisible() then return end
+    local buyDialog = host.BuyDialog
+    local buyout = StaticPopup_FindVisible and StaticPopup_FindVisible("BUYOUT_AUCTION")
+    if buyDialog and buyDialog:IsVisible() then
+        if entry.commodity and buyDialog.itemID == entry.itemID and buyDialog.quantity == entry.quantity then
+            return buyDialog.BuyNowButton, buyDialog, state.confirmationPrice
+        end
+    elseif buyout then
+        local data = buyout.data
+        if not entry.commodity and data and data.auctionID == entry.auctionID
+            and not issecretvalue(data.buyout) and data.buyout == entry.total then
+            return buyout:GetButton1(), buyout, data.buyout
+        end
+    elseif entry.commodity then
+        local view = host.CommoditiesBuyFrame
+        local display = view.BuyDisplay
+        if view:IsVisible() and display:GetItemID() == entry.itemID and display:GetQuantitySelected() == entry.quantity then
+            return display.BuyButton, nil, display.TotalPrice:GetAmount()
+        end
+    else
+        local view = host.ItemBuyFrame
+        local selected = view:IsVisible() and view.ItemList:GetSelectedEntry()
+        if selected and selected.auctionID == entry.auctionID
+            and (selected.quantity == entry.quantity
+                or (entry.quantity == 1 and C_Item.GetItemMaxStackSizeByID(entry.itemID) == 1))
+            and not issecretvalue(selected.buyoutAmount) and selected.buyoutAmount == entry.total then
+            return view.BuyoutFrame.BuyoutButton, nil, selected.buyoutAmount
+        end
+    end
+end
+
+local function CanDelegate(target, price)
+    return target and not issecretvalue(price) and type(price) == "number" and price > 0 and price <= GetMoney()
+        and target:IsVisible() and target:IsEnabled() and not target:IsForbidden()
+        and target.HasAccessConstraints and not target:HasAccessConstraints()
+        and target.HasAnyForbiddenAspects and Enum.ForbiddenAspect
+        and not target:HasAnyForbiddenAspects(Enum.ForbiddenAspect.ScriptedInput)
+end
+
+local function RefreshPurchaseButtonSoon(state)
+    if not state or state.refreshPurchaseButton then return end
+    state.refreshPurchaseButton = true
+    C_Timer.After(0, function()
+        if restock ~= state then return end
+        state.refreshPurchaseButton = nil
+        UpdateRestockActions()
+    end)
+end
+
+local function CreateSecurePurchaseButton()
+    -- Blizzard's out-of-combat action template avoids protecting the dock's anchor chain.
+    local visual = dock.reviewSearchButton
+    local button = CreateFrame("Button", nil, visual, "InsecureActionButtonTemplate")
+    button:SetAllPoints(visual)
+    button:Hide()
+    button:RegisterForClicks("LeftButtonUp")
+    button:SetAttribute("useOnKeyDown", false)
+    button:SetAttribute("type", "click")
+    button:SetScript("PreClick", function(self)
+        if InCombatLockdown() then return end
+        local state = restock
+        local target, dialog, price = GetPurchaseTarget(state)
+        if not CanDelegate(target, price) or target ~= self.target or dialog ~= self.dialog or price ~= self.price
+            or not dock.reviewSearchButton:IsVisible() or not dock.reviewSearchButton:IsMouseOver() then
+            self:SetAttribute("clickbutton", nil)
+            RefreshPurchaseButtonSoon(state)
+            return
+        end
+        self:SetAttribute("clickbutton", target)
+        if dialog then
+            state.submitting = true
+            if state.listing.commodity then
+                state.commodityPurchase = { quantity = state.listing.quantity }
+            end
+        elseif state.commodityPresentation then
+            state.requestingCommodityQuote = true
+        elseif not state.listing.commodity then
+            state.requestingItemBuyout = true
+        end
+    end)
+    button:SetScript("PostClick", function()
+        local state = restock
+        if not state then return end
+        state.requestingCommodityQuote, state.requestingItemBuyout = nil, nil
+        RefreshPurchaseButtonSoon(state)
+    end)
+    return button
+end
+
+SyncPurchaseButton = function()
+    if not dock or not dock.reviewSearchButton then return end
+    local state, visual = restock, dock.reviewSearchButton
+    local target, dialog, price = GetPurchaseTarget(state)
+    local canUse = state and visual:IsVisible() and CanDelegate(target, price)
+    local entry = state and state.entries[state.selected]
+    local searching = state and (state.preparingListing or IsReviewPricing(state))
+    local canSearch = state and not state.listing and host.BrowseResultsFrame:IsVisible()
+        and (state.paused or (not searching and entry and entry.itemID))
+    local label
+    if state and state.paused then
+        label = EllesmereUI.L("Retry")
+    elseif searching or (dialog and price == nil) then
+        label = EllesmereUI.L("Searching...")
+    elseif dialog or (state and state.submitting) then
+        label = EllesmereUI.L("Confirm")
+    elseif state and state.listing and entry and entry.total then
+        local total = canUse and price or entry.total
+        label = EllesmereUI.Lf("Buy For %1$s", C_CurrencyInfo.GetCoinTextureString(total))
+    else
+        label = EllesmereUI.L("Search")
+    end
+    visual._label:SetText(label)
+    SetActionEnabled(visual, canUse or canSearch)
+
+    if not canUse then
+        if state and state.itemBuyoutPresentation and not state.submitting then RestoreItemBuyout(state) end
+        if securePurchaseButton and securePurchaseButton.target then
+            securePurchaseButton.target, securePurchaseButton.dialog, securePurchaseButton.price = nil, nil, nil
+            securePurchaseButton:SetAttribute("clickbutton", nil)
+            securePurchaseButton:Hide()
+        end
+        return
+    end
+
+    if entry.total ~= price then
+        UpdateRestockTotal(price - entry.total)
+        entry.total = price
+        SetRowQuote(entry)
+    end
+    if not securePurchaseButton then securePurchaseButton = CreateSecurePurchaseButton() end
+    local button = securePurchaseButton
+    local nativeDialogVisible = dialog and not state.itemBuyoutPresentation
+        and not (state.commodityPresentation and state.commodityPresentation.dialog)
+    local layer = nativeDialogVisible and dialog or visual
+    button:SetFrameStrata(layer:GetFrameStrata())
+    button:SetFrameLevel(layer:GetFrameLevel() + (nativeDialogVisible and 32 or 1))
+    button.target, button.dialog, button.price = target, dialog, price
+    button:SetAttribute("clickbutton", target)
+    button:Show()
+end
+
+local function OnCommodityDialogShow(dialog)
+    local state = restock
+    local presentation = state and state.commodityPresentation
+    if presentation and not presentation.dialog and state.requestingCommodityQuote and state.listing
+        and not InCombatLockdown() and CanConcealFrame(dialog) and CanConcealFrame(host.DialogOverlay)
+        and dialog.itemID == state.listing.itemID and dialog.quantity == state.listing.quantity then
+        presentation.dialog = ConcealFrame(dialog, true)
+        presentation.overlay = ConcealFrame(host.DialogOverlay)
+    end
+    if state and state.listing then RefreshPurchaseButtonSoon(state) end
+end
+
+local function OnPurchaseDialogHide(dialog)
+    local state = restock
+    local itemBuyout = state and state.itemBuyoutPresentation
+    if itemBuyout and itemBuyout.frame == dialog then RestoreItemBuyout(state) end
+    local presentation = state and state.commodityPresentation
+    if presentation and presentation.dialog and presentation.dialog.frame == dialog then
+        local function RestoreDialog()
+            if state.commodityPresentation ~= presentation or not presentation.dialog then return end
+            RestoreFrame(presentation.overlay)
+            RestoreFrame(presentation.dialog)
+            presentation.overlay, presentation.dialog = nil, nil
+        end
+        if InCombatLockdown() then
+            EllesmereUI.CombatQueue.Defer("RestockCommodityDialog", RestoreDialog)
+        else
+            RestoreDialog()
+        end
+    end
+    if not state or not state.listing then return end
+    state.submitting, state.confirmationPrice = nil, nil
+    RefreshPurchaseButtonSoon(state)
+end
+
+local function OnItemBuyoutShow(which)
+    local state = restock
+    if which ~= "BUYOUT_AUCTION" or not state or not state.listing then return end
+    local dialog = StaticPopup_FindVisible(which)
+    if dialog and not hookedBuyouts[dialog] and not dialog:IsForbidden() then
+        hookedBuyouts[dialog] = true
+        dialog:HookScript("OnHide", OnPurchaseDialogHide)
+    end
+    if state.requestingItemBuyout and not state.itemBuyoutPresentation and CanConcealFrame(dialog) then
+        local target, confirmation, price = GetPurchaseTarget(state)
+        if confirmation == dialog and CanDelegate(target, price) then
+            state.itemBuyoutPresentation = ConcealFrame(dialog, true)
+            state.itemBuyoutPresentation.data = dialog.data
+        end
+    end
+    RefreshPurchaseButtonSoon(state)
 end
 
 local function OnRestockEvent(_, event, value, success)
@@ -562,16 +1048,78 @@ local function OnRestockEvent(_, event, value, success)
         return
     end
     if event == QUOTE_READY then
-        PumpQuotes()
+        dock:UnregisterEvent(QUOTE_READY)
+        if state.preparingCommodity == "queued" then RequestSelectedCommodity(state) else PumpQuotes() end
         return
     end
-    if event == COMMODITY_PURCHASED or event == ITEM_PURCHASED then
-        local entry = state.checkout
-        if entry and ((event == COMMODITY_PURCHASED and entry.commodity and value == entry.itemID)
-            or (event == ITEM_PURCHASED and not entry.commodity and value == entry.auctionID)) then
-            dock:UnregisterEvent(COMMODITY_PURCHASED)
-            dock:UnregisterEvent(ITEM_PURCHASED)
-            SelectNextEntry()
+    local listing = state.listing
+    if listing then
+        if state.preparingItem and event == ITEM_RESULTS then
+            if state.preparingItem == "search" and value and AuctionHouseUtil.CompareItemKeys(value, listing.itemKey) then
+                state.preparingItem = "received"
+                C_Timer.After(0, function() ApplyPreparedItem(state, listing) end)
+            end
+        elseif event == COMMODITY_PURCHASED and listing.commodity and listing.itemID == value and success and success > 0 then
+            ContinueAfterPurchase(state, listing, success)
+        elseif event == COMMODITY_SUCCEEDED then
+            local purchase = state.commodityPurchase
+            if purchase and not purchase.succeeded then
+                purchase.succeeded = true
+                -- Prefer the item-specific event's quantity if both notifications arrive together.
+                C_Timer.After(0, function()
+                    if restock == state and state.listing == listing and state.commodityPurchase == purchase then
+                        ContinueAfterPurchase(state, listing, purchase.quantity)
+                    end
+                end)
+            end
+        elseif event == ITEM_PURCHASED and listing.auctionID == value then
+            ContinueAfterPurchase(state, listing, listing.quantity)
+        elseif event == ACTION_BLOCKED or event == ACTION_FORBIDDEN then
+            if value == addonName then
+                state.submitting, state.commodityPurchase, state.delegationBlocked = nil, nil, true
+                if state.commodityPresentation then
+                    state.useNativeCommodityPage = true
+                    C_Timer.After(0, function()
+                        if restock ~= state or state.listing ~= listing then return end
+                        StopListingWatch()
+                        UpdateRestockActions()
+                    end)
+                else
+                    RefreshPurchaseButtonSoon(state)
+                end
+            end
+        elseif (state.preparingItem or state.preparingCommodity == "search")
+            and (event == QUOTE_ERROR or event == QUOTE_DROPPED) then
+            StopListingWatch()
+            ReturnToBrowse()
+            PauseReviewPricing(state, listing)
+        elseif event == PRICE_UPDATED or event == PRICE_UNAVAILABLE or event == PURCHASE_FAILED
+            or event == "PLAYER_MONEY" or event == QUOTE_ERROR then
+            if event == PRICE_UPDATED and not issecretvalue(success) and type(success) == "number" then
+                state.confirmationPrice = success
+            elseif event == PURCHASE_FAILED or event == PRICE_UNAVAILABLE or event == QUOTE_ERROR then
+                state.submitting, state.commodityPurchase = nil, nil
+            end
+            RefreshPurchaseButtonSoon(state)
+            local presentation = state.commodityPresentation
+            local quote = presentation and presentation.dialog
+            if quote and (event == PRICE_UPDATED or event == PRICE_UNAVAILABLE or event == PURCHASE_FAILED) then
+                local dialog = quote.frame
+                C_Timer.After(0, function()
+                    if restock == state and state.listing == listing and state.commodityPresentation == presentation
+                        and presentation.dialog == quote and dialog:IsVisible() and CanConcealFrame(dialog)
+                        and not InCombatLockdown() and (event ~= PRICE_UPDATED or dialog.OkayButton:IsShown()) then
+                        dialog:Hide()
+                    end
+                end)
+            end
+        elseif state.preparingCommodity == "search" then
+            if event == COMMODITY_RESULTS and listing.itemID == value then
+                state.commodityUpdated = true
+            elseif event == COMMODITY_RECEIVED and state.commodityUpdated then
+                state.preparingCommodity = "received"
+                C_Timer.After(0, function() ApplyPreparedQuantity(state) end)
+            end
         end
         return
     end
@@ -589,12 +1137,16 @@ local function OnRestockEvent(_, event, value, success)
     elseif event == ITEM_RESULTS then
         if not value or value.itemID ~= quote.itemID or not ReadQuote(quote, false, value) then return end
     else
-        entry.failed = true
-        state.paused = true
-        dock.status:SetText(EllesmereUI.L("Auction House search interrupted."))
+        PauseReviewPricing(state, entry)
+        return
     end
     StopQuoteEvents()
     state.pending = nil
+    if quote.priceLevels then
+        UpdateOilQuotes(state, entry, quote.itemKey, quote.priceLevels)
+        PumpQuotes()
+        return
+    end
 
     local best = entry.bestQuote
     if quote.total and (not best or quote.quantity > best.quantity
@@ -603,7 +1155,7 @@ local function OnRestockEvent(_, event, value, success)
     end
     entry.unpriced = entry.unpriced or quote.unpriced
     local nextCandidate = (entry.candidateIndex or 1) + 1
-    if not state.paused and entry.candidates and entry.candidates[nextCandidate] then
+    if entry.candidates and entry.candidates[nextCandidate] then
         entry.candidateIndex, entry.bestQuote = nextCandidate, best
         state.retry = entry
         PumpQuotes()
@@ -616,84 +1168,97 @@ local function OnRestockEvent(_, event, value, success)
             entry.itemID = best.itemID
             SetRowItem(entry)
         end
-        entry.itemKey, entry.commodity, entry.minPrice = best.itemKey, best.commodity, best.minPrice
-        entry.quantity, entry.total, entry.auctionID = best.quantity, best.total, best.auctionID
+        entry.quantity, entry.total = best.quantity, best.total
+        entry.commodity, entry.minPrice = best.commodity, best.minPrice
+        entry.auctionID, entry.itemKey = best.auctionID, best.itemKey
     end
     entry.quoted = true
     SetRowQuote(entry)
     if entry.total and entry.index >= state.selected then UpdateRestockTotal(entry.total) end
-    if state.paused then
-        UpdateRestockActions()
+    PumpQuotes()
+end
+
+PrepareSelected = function()
+    local state = restock
+    if not state or state.listing or state.paused or IsReviewPricing(state) or InCombatLockdown()
+        or host:IsProtected() or not host.BrowseResultsFrame:IsVisible() then return end
+    local entry = state.entries[state.selected]
+    while entry and entry.quoted and not entry.total and not entry.failed do
+        SelectNextEntry()
+        entry = state.entries[state.selected]
+    end
+    state.preparingListing = nil
+    if not entry or not entry.total or not host.SelectBrowseResult then return end
+    local view = entry.commodity and host.CommoditiesBuyFrame or host.ItemBuyFrame
+    if not view or view:IsProtected() or not view.ItemList or view.ItemList:IsProtected() then return end
+    if entry.commodity then
+        local display = view.BuyDisplay
+        if not display or display:IsProtected() or not host.TriggerEvent or not AuctionHouseFrameMixin
+            or not AuctionHouseFrameMixin.Event or not AuctionHouseFrameMixin.Event.CommoditiesQuantitySelectionChanged
+            or not C_AuctionHouse.RefreshCommoditySearchResults then return end
+    elseif (not entry.auctionID and not entry.lastBottle)
+        or not view.ItemList.SetSelectedEntry or not AuctionHouseUtil.CompareItemKeys then
+        return
+    end
+    local key = entry.itemKey or C_AuctionHouse.MakeItemKey(entry.itemID)
+    local info = C_AuctionHouse.GetItemKeyInfo(key)
+    if not info or info.isCommodity ~= (entry.commodity == true) then return end
+
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() then
+        state.preparingListing = true
+        dock:RegisterEvent(QUOTE_READY)
+        return
+    end
+    dock:UnregisterEvent(QUOTE_READY)
+    state.listing = entry
+    state.delegationBlocked = nil
+    dock:RegisterEvent(entry.commodity and COMMODITY_PURCHASED or ITEM_PURCHASED)
+    if entry.commodity then
+        dock:RegisterEvent(COMMODITY_SUCCEEDED)
+        dock:RegisterEvent(PRICE_UPDATED)
+        dock:RegisterEvent(PRICE_UNAVAILABLE)
+        dock:RegisterEvent(PURCHASE_FAILED)
     else
-        PumpQuotes()
+        -- Opening Blizzard's item list already refreshes its results.
+        state.preparingItem = "search"
+        dock:RegisterEvent(ITEM_RESULTS)
+        dock:RegisterEvent(QUOTE_DROPPED)
+        dock:RegisterEvent(QUOTE_ERROR)
+    end
+    dock:RegisterEvent(ACTION_BLOCKED)
+    dock:RegisterEvent(ACTION_FORBIDDEN)
+    dock:RegisterEvent("PLAYER_MONEY")
+    if not entry.commodity or not PresentCommodityInBrowse(state, view, entry) then
+        host:SelectBrowseResult({ itemKey = key, minPrice = entry.minPrice or entry.total })
+    end
+    if restock ~= state or state.listing ~= entry then return end
+    if not view:IsVisible() then
+        StopListingWatch()
+        return
+    end
+    if entry.commodity then
+        state.preparingCommodity = "queued"
+        RequestSelectedCommodity(state)
     end
 end
 
-local function OpenNativePurchase()
+local function SearchSelected()
     local state = restock
-    if not state or state.pending or state.checkout or InCombatLockdown()
-        or host:IsProtected() or not host.SelectBrowseResult then return end
-    local entry = state.entries[state.selected]
-    if not entry or not entry.total or host.BrowseResultsFrame:IsProtected() or not CanSearch() then return end
-
-    local need, waiting = 0, false
-    for _, key in ipairs(entry.keys) do
-        local match, loading, id, _, _, quantity = I.FindAuctionRestockShortage(settings, state.ignored, state.requested, key)
-        if match and id == entry.preferredID then
-            need = math.max(need, quantity)
-        elseif loading then
-            waiting = true
-        end
-    end
-    if waiting then
-        dock.status:SetText(EllesmereUI.L("Item data is loading. Try again."))
-        return
-    end
-    if need == 0 then
-        SelectNextEntry()
-        return
-    end
-    if need ~= entry.need then
-        UpdateRestockTotal(-entry.total)
-        entry.need, entry.total, entry.quoted, entry.failed, entry.unpriced = need, nil, nil, nil, nil
-        entry.commodity, entry.quantity, entry.auctionID = nil, nil, nil
-        state.retry = entry
-        SetRowQuote(entry)
+    if not state or InCombatLockdown() or not CanSearch()
+        or (not state.paused and (state.preparingListing or IsReviewPricing(state))) then return end
+    if state.paused then
+        state.paused, state.retry.failed = nil, nil
+        SetRowQuote(state.retry)
         PumpQuotes()
         return
     end
-
-    local info = C_AuctionHouse.GetItemKeyInfo(entry.itemKey)
-    if not info or info.isCommodity ~= (entry.commodity == true) then return end
-    local view = entry.commodity and host.CommoditiesBuyFrame or host.ItemBuyFrame
-    if not view or view:IsProtected() then return end
-    local list = view.ItemList
-    local event = AuctionHouseFrameMixin and AuctionHouseFrameMixin.Event
-    local quantityEvent = event and event.CommoditiesQuantitySelectionChanged
-    if entry.commodity then
-        local display = view.BuyDisplay
-        if not host.TriggerEvent or not quantityEvent or (display and display:IsProtected())
-            or (list and list:IsProtected()) then return end
-    elseif not list or list:IsProtected() or not list.SetSelectedEntryByCondition then
-        return
-    end
-
-    state.checkout = entry
-    dock:UnregisterEvent(QUOTE_READY)
-    dock:RegisterEvent(entry.commodity and COMMODITY_PURCHASED or ITEM_PURCHASED)
-    dock.status:SetText("")
+    PrepareSelected()
+    if restock ~= state then return end
     UpdateRestockActions()
-    host:SelectBrowseResult({ itemKey = entry.itemKey, minPrice = entry.minPrice })
-    if restock ~= state or state.checkout ~= entry then return end
-    if not view:IsVisible() then
-        StopCheckout()
-        PumpQuotes()
-        return
-    end
-    if entry.commodity then
-        host:TriggerEvent(quantityEvent, entry.quantity)
-    else
-        list:SetSelectedEntryByCondition(function(row) return row and row.auctionID == entry.auctionID end, true)
+    if state.preparingListing or state.listing then return end
+    local entry = state.entries[state.selected]
+    if entry and entry.itemID then
+        SendSearch({ C_AuctionHouse.MakeItemKey(entry.itemID) }, { [entry.itemID] = true })
     end
 end
 
@@ -724,16 +1289,17 @@ local function BuildRestockPane()
     local pane = CreateFrame("Frame", nil, dock)
     pane:SetAllPoints()
     dock.restockPane = pane
-    MakeRestockButton(pane, EllesmereUI.L("Back"), 64, "TOPLEFT", 10, -37, CloseRestock)
-    dock.buyButton = MakeRestockButton(pane, EllesmereUI.L("Buy"), REVIEW_BUTTON_WIDTH, "BOTTOMLEFT", 10, 10, OpenNativePurchase)
-    dock.nextButton = MakeRestockButton(pane, EllesmereUI.L("Next"), REVIEW_BUTTON_WIDTH, "BOTTOMRIGHT", -10, 10, function()
+    dock.reviewSearchButton = MakeRestockButton(pane, EllesmereUI.L("Searching..."), REVIEW_BUTTON_WIDTH, "BOTTOMLEFT", 10, 10, SearchSelected)
+    MakeRestockButton(pane, CANCEL, REVIEW_CANCEL_WIDTH, "BOTTOMRIGHT", -10, 10, CloseRestock)
+    local skipOffset = 10 + REVIEW_CANCEL_WIDTH + REVIEW_BUTTON_GAP
+    dock.nextButton = MakeRestockButton(pane, EllesmereUI.L("Skip"), REVIEW_SKIP_WIDTH, "BOTTOMRIGHT", -skipOffset, 10, function()
         local state = restock
-        if not state or state.checkout or not state.entries[state.selected] then return end
-        if state.paused then
-            state.paused = nil
-            dock.status:SetText("")
-        end
+        if not state or state.preparingListing or IsReviewPricing(state)
+            or state.submitting or not state.entries[state.selected] then return end
+        state.preparingListing = true
+        StopListingWatch()
         SelectNextEntry()
+        ReturnToBrowse()
         PumpQuotes()
     end)
     local footer = CreateFrame("Frame", nil, pane)
@@ -786,13 +1352,15 @@ local function OpenRestock()
     restock = {
         entries = {}, requested = {}, ignored = {}, selected = 0, quoteIndex = 1, total = 0,
         sorts = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } },
+        itemSorts = { { sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false } },
     }
     dock.families:Hide()
     dock.restockButton:Hide()
     dock.restockPane:Show()
     dock.status:ClearAllPoints()
-    dock.status:SetPoint("TOPLEFT", 80, -39)
-    dock.status:SetPoint("TOPRIGHT", -10, -39)
+    dock.status:SetPoint("TOPLEFT", 12, -REVIEW_TOP)
+    dock.status:SetPoint("TOPRIGHT", -12, -REVIEW_TOP)
+    dock.status:SetText("")
     BuildRestockRows(restock.entries)
     UpdateRestockTotal(0)
     UpdateRestockActions()
@@ -1172,20 +1740,59 @@ local function AttachDock()
     host:HookScript("OnShow", RefreshLauncher)
     host:HookScript("OnHide", HideDock)
     host:HookScript("OnSizeChanged", ResizeVisibleDialog)
+    local quantityEvent = AuctionHouseFrameMixin and AuctionHouseFrameMixin.Event
+        and AuctionHouseFrameMixin.Event.CommoditiesQuantitySelectionChanged
+    if quantityEvent and host.TriggerEvent then
+        hooksecurefunc(host, "TriggerEvent", function(_, event)
+            if event == quantityEvent and restock and restock.listing then RefreshPurchaseButtonSoon(restock) end
+        end)
+    end
+    local itemList = host.ItemBuyFrame and host.ItemBuyFrame.ItemList
+    if itemList and itemList.SetSelectedEntry then
+        hooksecurefunc(itemList, "SetSelectedEntry", function()
+            if restock and restock.listing then RefreshPurchaseButtonSoon(restock) end
+        end)
+    end
+    if host.BuyDialog then
+        host.BuyDialog:HookScript("OnShow", OnCommodityDialogShow)
+        host.BuyDialog:HookScript("OnHide", OnPurchaseDialogHide)
+    end
+    if StaticPopup_Show and StaticPopup_FindVisible then
+        hooksecurefunc("StaticPopup_Show", OnItemBuyoutShow)
+    end
     local browse = host.BrowseResultsFrame
     if browse and browse.ItemList and browse.ItemList.UpdateTableBuilderLayout then
         browse:HookScript("OnShow", function()
             RefreshSortButtons()
             if restock then
-                StopCheckout()
-                PumpQuotes()
+                StopListingWatch()
+                UpdateRestockActions()
             end
             RefreshLauncher()
         end)
         browse:HookScript("OnHide", function()
-            if not restock or not restock.checkout then CloseDialog() end
+            if restock and restock.listing then
+                UpdateRestockActions()
+            else
+                CloseDialog()
+            end
             if launcher then launcher:Hide() end
         end)
+        if host.SetDisplayMode then
+            hooksecurefunc(host, "SetDisplayMode", function()
+                if not restock or browse:IsVisible() then return end
+                if restock.commodityPresentation then
+                    RestoreCommodityPresentation(restock, true)
+                    StopListingWatch()
+                    CloseDialog()
+                    return
+                end
+                local commodities, items = host.CommoditiesBuyFrame, host.ItemBuyFrame
+                if not ((commodities and commodities:IsVisible()) or (items and items:IsVisible())) then
+                    CloseDialog()
+                end
+            end)
+        end
         hooksecurefunc(browse.ItemList, "UpdateTableBuilderLayout", RefreshSortButtons)
         hooksecurefunc(browse.ItemList, "RefreshScrollFrame", ApplyPresetResults)
         hooksecurefunc(browse, "UpdateBrowseResults", function()
@@ -1194,14 +1801,6 @@ local function AttachDock()
                 ApplyPresetResults()
             end
         end)
-        if host.SetDisplayMode then
-            hooksecurefunc(host, "SetDisplayMode", function()
-                if not restock or browse:IsVisible() then return end
-                local entry = restock.checkout
-                local view = entry and (entry.commodity and host.CommoditiesBuyFrame or host.ItemBuyFrame)
-                if not view or not view:IsVisible() then CloseDialog() end
-            end)
-        end
         hooksecurefunc(C_AuctionHouse, "SendBrowseQuery", ClearPreset)
         hooksecurefunc(C_AuctionHouse, "SearchForFavorites", ClearPreset)
         hooksecurefunc(C_AuctionHouse, "SearchForItemKeys", function(keys)
