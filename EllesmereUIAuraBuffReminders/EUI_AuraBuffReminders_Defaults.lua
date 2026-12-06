@@ -106,6 +106,10 @@ local defaults = {
             potionsClosestLevel = true,
             weaponBuffs = {},
             weaponBuffsMinimum = 5,
+            classReagents = {},
+            classReagentsMinimum = 5,
+            auctionReagents = {},
+            auctionReagentsMinimum = 5,
         },
         display = {
             iconShape = "none",
@@ -405,6 +409,12 @@ function ns.GetRestockSettings(profile)
             settings[key] = value
         end
     end
+    local weaponBuffs = settings.weaponBuffs
+    if weaponBuffs.oil == true then
+        if weaponBuffs.damageOil == nil then weaponBuffs.damageOil = true end
+        if weaponBuffs.manaOil == nil then weaponBuffs.manaOil = true end
+    end
+    weaponBuffs.oil = nil
     if not settings._splitElixirs then
         local selections = settings.elixirs
         local stats = settings.scrollsAndElixirs

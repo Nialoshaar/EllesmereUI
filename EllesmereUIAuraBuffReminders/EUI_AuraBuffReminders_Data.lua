@@ -930,6 +930,7 @@ do
     local intellectConsumables = {
         label = "Intellect", dismissKey = "forever:intellect", iconSpell = 1459,
         setting = "intellectConsumableByClass", family = "ai",
+        scrollItemID = 955,
         items = {
             { 9179, 25, 11396 }, { 250328, 25, 1250918 }, { 13447, 18, 17535 }, { 10308, 16, 12176 },
             { 4419, 12, 8098 }, { 250354, 10, 1250989 }, { 2290, 8, 8097 }, { 250353, 6, 1250988 },
@@ -939,6 +940,7 @@ do
     local strengthConsumables = {
         label = "Strength", dismissKey = "forever:strength", iconSpell = 8118,
         setting = "strengthConsumableByClass",
+        scrollItemID = 954,
         items = {
             { 250351, 25, 1250986 }, { 9206, 25, 11405 }, { 250350, 18, 1250985 },
             { 10310, 17, 12179 }, { 4426, 13, 8120 }, { 250349, 10, 1250984 }, { 2289, 9, 8119 },
@@ -948,6 +950,7 @@ do
     local agilityConsumables = {
         label = "Agility", dismissKey = "forever:agility", iconSpell = 8115,
         setting = "agilityConsumableByClass",
+        scrollItemID = 3012,
         items = {
             { 13452, 25, 17538 }, { 250328, 25, 1250918 }, { 9187, 25, 11334 }, { 250350, 18, 1250985 },
             { 10309, 17, 12174 }, { 8949, 15, 11328 }, { 4425, 13, 8117 }, { 1477, 9, 8116 },
@@ -957,6 +960,7 @@ do
     local staminaConsumables = {
         label = "Stamina", dismissKey = "forever:stamina", iconSpell = 8099,
         setting = "staminaConsumableByClass", family = "fort",
+        scrollItemID = 1180,
         items = { { 10307, 16, 12178 }, { 4422, 12, 8101 }, { 1711, 8, 8100 }, { 1180, 4, 8099 } },
         -- Max-health bonuses stack with Stamina, so check their auras separately.
         health = {
@@ -966,6 +970,7 @@ do
     local spiritConsumables = {
         label = "Spirit", dismissKey = "forever:spirit", iconSpell = 8112,
         setting = "spiritConsumableByClass", family = "spirit",
+        scrollItemID = 1181,
         items = {
             { 250348, 25, 1250981 }, { 250338, 25, 1250941 }, { 13447, 18, 17535 }, { 250347, 18, 1250979 },
             { 10306, 15, 12177 }, { 4424, 11, 8114 }, { 250346, 10, 1250978 }, { 1712, 7, 8113 },
@@ -975,6 +980,7 @@ do
     local protectionConsumables = {
         label = "Protection", dismissKey = "forever:protection", iconSpell = 8091,
         setting = "protectionConsumableByClass",
+        scrollItemID = 3013,
         items = {
             { 250329, 500, 1250920 }, { 13445, 450, 11348 }, { 8951, 250, 11349 }, { 10305, 240, 12175 },
             { 4421, 180, 8095 }, { 3389, 150, 3220 }, { 1478, 120, 8094 }, { 3013, 60, 8091 }, { 5997, 50, 673 },

@@ -3964,6 +3964,7 @@ initFrame:SetScript("OnEvent", function(self)
                 closest = closest, minimumLabel = minimumLabel }
         end
         local function RefreshRestockFamilies(entry, resetReview)
+            if entry.key == "classReagents" or entry.key == "auctionReagents" then return end
             if not entry.families and entry.key ~= "healthPotion" and entry.key ~= "manaPotion" then return end
             local internals = ns._abrInternals
             if internals and internals.InvalidateAuctionRestockFamilies then
@@ -4142,9 +4143,10 @@ initFrame:SetScript("OnEvent", function(self)
             end
         end
         local function AddRestockPair(left, right)
-            local row, height = W:DualRow(parent, y, Control(left), Control(right))
+            local row, height = W:DualRow(parent, y, Control(left),
+                right and Control(right) or EllesmereUI.BlankRowCfg())
             DressRestockEntry(row._leftRegion, left)
-            DressRestockEntry(row._rightRegion, right)
+            if right then DressRestockEntry(row._rightRegion, right) end
             y = y - height
         end
 
@@ -4160,14 +4162,30 @@ initFrame:SetScript("OnEvent", function(self)
                 Entry("elixirs", "Elixirs", "Select the elixir types to track in rested areas.", ns.RestockElixirTypes, true, "Minimum Count"))
             AddRestockPair(
                 Entry("potions", "Potions", "Select the potion types to track in rested areas.", ns.RestockPotionTypes, true, "Minimum Count"),
-                Entry("weaponBuffs", "Weapon Buffs", "Select the weapon buff types to track in rested areas.", ns.RestockWeaponBuffTypes, false, "Minimum Count"))
+                Entry("weaponBuffs", "Weapon Stones and Oils", "Select the weapon stone and oil types to track in rested areas.", ns.RestockWeaponBuffTypes, false, "Minimum Count"))
             AddRestockPair(
                 Entry("wellFedFood", "Well Fed Food", "Select the Well Fed stats you want to restock.", ns.RestockFoodTypes, false, "Minimum Count"),
                 Entry("bagSpace", "Bag Space", "Show free general-purpose bag slots in rested areas.", nil, false, "Minimum Free Slots"))
             AddRestockPair(
                 Entry("junk", "Junk", "Show how many bag slots contain poor-quality items with a vendor sell price in rested areas."),
                 Entry("auctionSuppliesCapitalOnly", "Require Auction House Area",
-                    "Show Well Fed Food, Health Potions, Mana Potions, Potions, Scrolls and Elixirs, and Weapon Buffs only while rested in a faction capital, Gadgetzan, Everlook, or Booty Bay."))
+                    "Show Well Fed Food, Health Potions, Mana Potions, Potions, Scrolls and Elixirs, Weapon Stones and Oils, and Auction House Reagents only while rested in a faction capital, Gadgetzan, Everlook, or Booty Bay."))
+            local vendorReagents, auctionReagents
+            if ns.RestockVendorReagentTypes then
+                vendorReagents = Entry("classReagents", EllesmereUI.L("Vendor Reagents"),
+                    EllesmereUI.L("Select the vendor-sold spell reagents to track for your class in rested areas."),
+                    ns.RestockVendorReagentTypes, false, "Minimum Count")
+            end
+            if ns.RestockAuctionReagentTypes then
+                auctionReagents = Entry("auctionReagents", EllesmereUI.L("Auction House Reagents"),
+                    EllesmereUI.L("Select the spell reagents for your class that you can buy at the Auction House."),
+                    ns.RestockAuctionReagentTypes, false, "Minimum Count")
+            end
+            if vendorReagents then
+                AddRestockPair(vendorReagents, auctionReagents)
+            elseif auctionReagents then
+                AddRestockPair(auctionReagents)
+            end
         else
             AddRestockPair(
                 Entry("bagSpace", "Bag Space", "Show free general-purpose bag slots in rested areas.", nil, false, "Minimum Free Slots"),
