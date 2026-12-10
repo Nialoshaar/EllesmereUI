@@ -399,6 +399,8 @@ local function Build(v)
     track:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -1, 0)
     track:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -1, 0)
     v.scroll, v.child, v.track, v.updateThumb = scroll, child, track, updateThumb
+    -- the window may take its height after the panel's paint (a content fit)
+    scroll:SetScript("OnScrollRangeChanged", updateThumb)
     v.empty = panel:CreateFontString(nil, "OVERLAY")
     SetFont(v.empty, 12)
     v.empty:SetPoint("TOPLEFT", scroll, "TOPLEFT", PAD + 6, -PAD - 4)
@@ -814,12 +816,32 @@ local function Signature(v, list, src, query)
         tostring(ns.BankDefaultsToOne()), tostring(v.mode == "bags" and p.bagCategorizeReagents == true), dis, r, g, b)
 end
 
--- the slot count in the window header (the live refresh keeps resetting it)
+-- the panel's bottom edge sits on the window's footer
+local function AnchorBottom(v, bottom)
+    v.panel:SetPoint("BOTTOMRIGHT", v.win, "BOTTOMRIGHT", ns.BagsForever() and -7 or -1, bottom)
+end
+
+-- the slot count in the window header, or the bags' footer under Slot Count in
+-- Footer (the live refresh keeps resetting it)
 local function PaintCount(v)
     local count = v.count and v.count()
     if count and v.countText then
         v.painting = true
-        count:SetText(v.countText)
+        if v == bagsView then
+            -- in the footer, a text with another line count changes the footer's
+            -- height: lay it out again (only when the text changed) and keep the
+            -- panel's bottom on the footer's top
+            local fc = EUI_Bags.Footer and EUI_Bags.Footer.itemCount
+            local relayout = BP().bagSlotCountInFooter == true
+                and not (fc and fc:IsShown() and fc:GetText() == v.countText)
+            EUI_Bags:SetItemCount(v.countText)
+            if relayout then
+                I.SyncBagFrameToFooter()
+                AnchorBottom(v, EUI_Bags.Footer:GetHeight())
+            end
+        else
+            count:SetText(v.countText)
+        end
         v.painting = false
     end
 end
@@ -901,6 +923,10 @@ Paint = function(v, force)
     end
     v.empty:SetText(empty or "")
     v.empty:SetShown(empty ~= nil)
+    -- what a content-fit window sizes to: the bar and the items under it (room
+    -- for two lines of the empty text when there are none)
+    local contentH = math.max(-y, 1)
+    v.fitH = BAR_H + (empty and math.max(contentH, 56) or contentH) + 10
 
     -- slots in the window header
     local text = ""
@@ -923,7 +949,10 @@ local function RunSoon(v)
     if not (v.panel and v.panel:IsVisible()) then return end
     -- an alt's sidebar counts come from these same items: just the sidebar, not a full refresh
     if v == bagsView and AltKey(v) then I.BuildSidebarButtons(ns.OfflineCounts()) end
+    local fitH = v.fitH
     Paint(v, f)
+    -- the bags: a content-fit window follows items that took another height
+    if v == bagsView and v.fitH ~= fitH then ns.FitBagsToOffline(v.fitH) end
 end
 local function Soon(v, force)
     if force then v.force = true end
@@ -978,10 +1007,9 @@ Place = function(v, mode, left, top, bottom)
     end
     Build(v)
     local win = v.win
-    local rightInset = ns.BagsForever() and -7 or -1
     v.panel:ClearAllPoints()
     v.panel:SetPoint("TOPLEFT", win, "TOPLEFT", left, -top)
-    v.panel:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", rightInset, bottom)
+    AnchorBottom(v, bottom)
     v.panel:SetFrameLevel(win:GetFrameLevel() + 40)
     if not v.panel:IsShown() then v.track.PadSync(EUI.PadInUse()) end
     v.panel:Show()
@@ -1004,6 +1032,7 @@ function ns.BankOfflineUp() return bankView.mode ~= nil end
 
 -- runs after every bags refresh: covers the item area while bank is picked or
 -- an alt is showing, hidden otherwise. sidebarW is the sidebar's width.
+-- returns the height the panel's content takes while it is up (nil otherwise)
 function ns.OfflinePanel(sidebarW)
     local hdr = EUI_Bags.Header
     -- off: nothing to do unless it was on earlier and needs tidying up
@@ -1024,6 +1053,7 @@ function ns.OfflinePanel(sidebarW)
     local top = (hdr and hdr:GetHeight() or 35) + 1
     local bottom = EUI_Bags.Footer and EUI_Bags.Footer:GetHeight() or 30
     Place(bagsView, mode, sidebarW or 0, top, bottom)
+    return mode and bagsView.fitH or nil
 end
 
 -------------------------------------------------------------------------------

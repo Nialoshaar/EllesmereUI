@@ -4557,6 +4557,7 @@ do
         EllesmereUIGroupFinder = true,
         EllesmereUIForeverEssentials = true,
         EllesmereUISimpleLootCouncil = true,
+        EllesmereUIWispAndRuin = true,
     }
 
     -- Shared tail of every accepted registration. Only reachable from the
@@ -6265,7 +6266,7 @@ end
 --  (a module can opt out of the latter with searchPrebuild = false).
 --  Developer guide: PLUGINS_API.md.
 -------------------------------------------------------------------------------
-EllesmereUI.PLUGIN_API_VERSION = 9
+EllesmereUI.PLUGIN_API_VERSION = 10
 
 do
     local PREFIX          = EUI_NS.PLUGIN_PREFIX
