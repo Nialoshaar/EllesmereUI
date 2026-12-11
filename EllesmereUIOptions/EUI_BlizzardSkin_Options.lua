@@ -2207,6 +2207,19 @@ initFrame:SetScript("OnEvent", function(self)
             _, h = W:Spacer(parent, y, 10);  y = y - h
         end
 
+        _, h = WSCardSection(parent, "ICON PICKERS", y);  y = y - h
+        _, h = W:DualRow(parent, y,
+            { type="toggle", text="Icon Picker Search",
+              tooltip="Filter equipment set and macro icons by spell name, icon filename, spell ID, item ID or icon ID. Disabled by default.",
+              getValue=function() return EllesmereUIDB and EllesmereUIDB.charSheetIconSearch == true or false end,
+              setValue=function(v)
+                  if not EllesmereUIDB then EllesmereUIDB = {} end
+                  EllesmereUIDB.charSheetIconSearch = v and true or nil
+                  if ns.RefreshIconSearch then ns.RefreshIconSearch() end
+              end },
+            EllesmereUI.BlankRowCfg());  y = y - h
+        _, h = W:Spacer(parent, y, 10);  y = y - h
+
         ---------------------------------------------------------------------------
         --  STAT DISPLAY
         ---------------------------------------------------------------------------
@@ -5821,7 +5834,7 @@ initFrame:SetScript("OnEvent", function(self)
                 for _, k in ipairs({
                     "themedCharacterSheet", "themedInspectSheet", "statCategoryUseColor",
                     "showItemLevel", "showUpgradeTrack", "showGems", "showEnchants",
-                    "charSheetSocketPanel", "charSheetIconZoom", "charSheetEnchantNames",
+                    "charSheetSocketPanel", "charSheetIconZoom", "charSheetEnchantNames", "charSheetIconSearch",
                     "charSheetEnchantSize", "charSheetForeverTabs", "inspectShowEnchants", "inspectShowItemLevel",
                     "inspectShowUpgradeTrack", "merchantShowAsList", "merchantListRowHeight", "merchantListSort",
                     "merchantShowItemLevel", "merchantBulkBuy", "merchantExpand", "merchantCols", "merchantRows",
@@ -5856,6 +5869,7 @@ initFrame:SetScript("OnEvent", function(self)
             if ns.FriendsCardRefresh then ns.FriendsCardRefresh() end
             -- The Mail card's Alt List (retail)
             if ns.MailAlts then ns.MailAlts.Refresh() end
+            if ns.RefreshIconSearch then ns.RefreshIconSearch() end
         end,
     })
 

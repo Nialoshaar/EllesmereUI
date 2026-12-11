@@ -7617,3 +7617,13 @@ L["Turn on Offline (Alt) Bags & Bank on the Bags page first."] = "Activez d'abor
 L["Pick OneBag or MultiBag in Offline Bank View first."] = "Choisissez d'abord OneBag ou MultiBag dans Vue de la banque hors ligne."
 L["PTR Warning"] = "Avertissement PTR"
 L["EllesmereUI is still being updated for the 12.2 PTR. The errors have been fixed, but some things are still broken, such as the Damage Meters bar fills.\n\nI suggest disabling Damage Meters on the PTR until they are fixed."] = "EllesmereUI est encore en cours de mise à jour pour le PTR 12.2. Les erreurs ont été corrigées, mais certains éléments ne fonctionnent toujours pas, comme le remplissage des barres du Compteur de dégâts.\n\nJe vous conseille de désactiver le Compteur de dégâts sur le PTR jusqu'à sa correction."
+
+L["ICON PICKERS"] = "SÉLECTEURS D'ICÔNES"
+L["Icon Picker Search"] = "Recherche dans les sélecteurs d'icônes"
+L["Filter equipment set and macro icons by spell name, icon filename, spell ID, item ID or icon ID. Disabled by default."] = "Filtre les icônes des ensembles d'équipement et des macros par nom de sort, nom de fichier d'icône, ID de sort, ID d'objet ou ID d'icône. Désactivé par défaut."
+L["Icon ID: %d"] = "ID d'icône : %d"
+L["Item ID: %d\nIcon ID: %d"] = "ID d'objet : %d\nID d'icône : %d"
+L["%d icons - Page %d/%d"] = "%d icônes - Page %d/%d"
+L["No matching icons."] = "Aucune icône correspondante."
+L["Spell name, icon name or ID"] = "Nom de sort, nom d'icône ou ID"
+L["Search icon filenames or spellbook spell names. A full specialization name from your spellbook also includes its spells and shared class spells. Full spell names also work. Numbers search icon, spell and item IDs; use icon:ID, spell:ID or item:ID to choose one. Click a result, then save normally. Clear the search to restore all icons."] = "Recherchez un nom de fichier d'icône ou un nom de sort du grimoire. Le nom complet d'une spécialisation du grimoire inclut aussi ses sorts et les sorts communs de classe. Les noms complets de sorts fonctionnent aussi. Les nombres recherchent les ID d'icônes, de sorts et d'objets ; utilisez icon:ID, spell:ID ou item:ID pour préciser. Cliquez sur un résultat, puis enregistrez normalement. Effacez la recherche pour retrouver toutes les icônes."

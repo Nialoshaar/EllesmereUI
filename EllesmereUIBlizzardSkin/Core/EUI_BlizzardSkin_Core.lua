@@ -271,6 +271,7 @@ do
         if event == "PLAYER_LOGIN" then
             self:UnregisterEvent("PLAYER_LOGIN")
             EllesmereUI.ReconcileWindowSkinLook()
+            if ns.RefreshIconSearch then ns.RefreshIconSearch() end
             return
         end
         if name ~= ADDON_NAME then return end
