@@ -520,7 +520,12 @@ local function UpdateOverlayRaidIcon(overlay)
         overlay.raid = overlay:CreateTexture(nil, "OVERLAY")
         overlay.raid:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
     end
-    SetRaidTargetIconTexture(overlay.raid, idx)
+    -- 12.2 UNTAGGED [GetRaidTargetIndex]: once tagged, drop the IS_122 branch.
+    if EllesmereUI.IS_122 == true then
+        EllesmereUI.SetRaidMarkerTexture(overlay.raid, idx, ns.GetRaidMarkerSize())
+    else
+        SetRaidTargetIconTexture(overlay.raid, idx)
+    end
     local sz = ns.GetRaidMarkerSize()
     local xOff, yOff = ns.GetAuraSlotOffsets("raidMarker")
     overlay.raid:SetSize(sz, sz)
@@ -2100,10 +2105,10 @@ local friendlyFrameCache = CreateFramePool("Frame", UIParent, nil, nil, false, f
     -- renders above the mouseover highlight (OVERLAY sublevel 6) and the health fill.
     local PP = EllesmereUI and EllesmereUI.PP
     if PP and PP.CreateBorder then
-        local cr, cg, cb = ns.GetBorderColor()
+        local cr, cg, cb, ca = ns.GetBorderColor()
         -- The classic plate's fixed 1px edge, else the friendly profile's own size.
         local sz = ns.NP_Classic() and 1 or ((FP() and FP().borderSize) or ns.defaults.borderSize)
-        PP.CreateBorder(plate.health, cr, cg, cb, 1, sz, "OVERLAY", 7, true)  -- scaleGuard: NP frame
+        PP.CreateBorder(plate.health, cr, cg, cb, ca, sz, "OVERLAY", 7, true)  -- scaleGuard: NP frame
         if not ns.IsBorderEnabled() or ns.NP_Classic() then PP.HideBorder(plate.health) end
     end
 
@@ -2140,15 +2145,15 @@ local friendlyFrameCache = CreateFramePool("Frame", UIParent, nil, nil, false, f
             ns.ApplyCustomBorderColor(plate)
         else
             -- The Basic border's color, or the unit's class color under Class Colored.
-            local cr, cg, cb = ns.NP_BaseBorderColor(plate)
-            ns.NP_BasicBorderColor(plate, cr, cg, cb, 1)
+            local cr, cg, cb, ca = ns.NP_BaseBorderColor(plate)
+            ns.NP_BasicBorderColor(plate, cr, cg, cb, ca)
         end
     end
 
     local GLOW_TEX = "Interface\\AddOns\\EllesmereUINameplates\\Media\\background.png"
     local GLOW_MARGIN = 0.48
-    local GLOW_CORNER = 12
-    local GLOW_EXTEND = 6
+    local GLOW_CORNER = ns.NP_GLOW_CORNER
+    local GLOW_EXTEND = ns.NP_GLOW_EXTEND
     plate.glowFrame = CreateFrame("Frame", nil, plate)
     plate.glowFrame:SetFrameStrata("BACKGROUND")
     plate.glowFrame:SetFrameLevel(1)
@@ -2310,6 +2315,9 @@ function ns.NP_PlaceFriendlyRaidMarker(marker, anchor, pos)
         marker:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", xOff, yOff)
     elseif pos == "topright" then
         marker:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", xOff, yOff)
+    elseif pos == "bottom" then
+        -- Below the bar, centered (a friendly plate has no cast bar to hang under).
+        marker:SetPoint("TOP", anchor, "BOTTOM", xOff, -2 + yOff)
     end
 end
 
@@ -2503,7 +2511,12 @@ function FriendlyFrame:UpdateRaidIcon()
     local idx = GetRaidTargetIndex and GetRaidTargetIndex(self.unit)
     -- type() is taint-safe: "nil" / "number" without reading a secret index
     if type(idx) == "nil" then self.raidFrame:Hide(); return end
-    SetRaidTargetIconTexture(self.raid, idx)
+    -- 12.2 UNTAGGED [GetRaidTargetIndex]: once tagged, drop the IS_122 branch.
+    if EllesmereUI.IS_122 == true then
+        EllesmereUI.SetRaidMarkerTexture(self.raid, idx, ns.GetRaidMarkerSize() - 2)
+    else
+        SetRaidTargetIconTexture(self.raid, idx)
+    end
     ns.NP_PlaceFriendlyRaidMarker(spot, self.health, pos)
     self.raidFrame:Show()
 end
@@ -2511,6 +2524,7 @@ end
 function FriendlyFrame:ApplyTarget()
     if not self.unit then return end
     local isTarget = UnitIsUnit(self.unit, "target")
+    if isTarget then ns.NP_FitGlow(self, GetFriendlyHealthBarHeight()) end
     self.glow:SetShown(isTarget)
     local fp = FP()
     local showArrows = isTarget and fp and fp.showTargetArrows
@@ -2763,6 +2777,7 @@ function ns.RefreshFriendlyPlateSize()
     local forever = ns.NP_Forever()
     for _, plate in pairs(friendlyPlates) do
         plate.health:SetSize(w, h)
+        ns.NP_FitPlateGlows(plate, h)
         if classic then
             ns.NP_ApplyClassicHealthArt(plate, h)
             -- A side raid marker gaps off the border, which moved with it.

@@ -887,6 +887,40 @@ local function ClassBuffOn(buff, picks)
 end
 EABR.FvClassBuffOn = ClassBuffOn
 
+-- The tree with the most points in the active spec group; nil with no points or a tie.
+function EABR.FvLeadTree()
+    local cached = EABR._fvLeadTree
+    if cached ~= nil then return cached or nil end
+    local ok, group = pcall(C_SpecializationInfo.GetActiveSpecGroup)
+    local build = ok and type(group) == "number" and EllesmereUI.ForeverSpecGroupTalents(group)
+    local lead = build and not build.tied and build.lead or nil
+    if build then EABR._fvLeadTree = lead or false end
+    return lead
+end
+
+function EABR.FvClassBuffTreeOk(buff, fo)
+    local skip = fo.classBuffTrees and fo.classBuffTrees[buff.key]
+    if not skip then return true end
+    local lead = EABR.FvLeadTree()
+    return not lead or skip[lead] ~= false
+end
+
+-- Whether a ticked class buff of this class has a tree unticked: only then is the
+-- leading tree read, so only then are the talent events worth hearing (a shared
+-- profile can hold other classes' entries, or an entry for an unticked buff).
+function EABR.FvTreeWatchWanted(fo, class)
+    local trees = fo.classBuffTrees
+    if not trees or next(trees) == nil then return false end
+    local list = EABR.FvClassBuffs()[class]
+    if not list then return false end
+    local picks = fo.classBuffPicks
+    for i = 1, #list do
+        local buff = list[i]
+        if trees[buff.key] and ClassBuffOn(buff, picks) then return true end
+    end
+    return false
+end
+
 -- The spells the ticked class buffs track, by ID and by name (every rank, the
 -- Greater Blessings and the up-only extras included). A custom spell, or a
 -- spell group made only of them, stands down while Class Buffs covers it and
@@ -985,7 +1019,7 @@ function EABR.CollectClassBuffs(missing, fo, auraLock, ids, class)
     local rec = EllesmereUI.CharData("classBuff")
     for i = 1, #list do
         local buff = list[i]
-        if ClassBuffOn(buff, picks) then
+        if ClassBuffOn(buff, picks) and EABR.FvClassBuffTreeOk(buff, fo) then
             local dk = buff.dismissKey
             if not dk then dk = "forever:class_" .. buff.key; buff.dismissKey = dk end
             local last = rec and rec[buff.key]
@@ -1100,106 +1134,7 @@ local function FvLatestAuraExpiration(ids)
     end
     return latest
 end
-
-if EABR.FOREVER then
-    ns.FvFlasks = {
-        { key = "titans", name = "Flask of the Titans", aura = 17626, items = { 13510 } },
-        { key = "distilledWisdom", name = "Flask of Distilled Wisdom", aura = 17627, items = { 13511 } },
-        { key = "supremePower", name = "Flask of Supreme Power", aura = 17628, items = { 13512 } },
-        { key = "chromaticResistance", name = "Flask of Chromatic Resistance", aura = 17629, items = { 13513 } },
-    }
-end
-
-local flaskPickerOverride
-function EABR.SelectForeverFlaskAction(picker, id)
-    if picker.choice == "off" then
-        local fo = picker.profile
-        if not fo.flaskPickerByClass then fo.flaskPickerByClass = {} end
-        fo.flaskPickerByClass[picker.class] = id
-    else
-        picker.selectedID = id
-        flaskPickerOverride = picker
-    end
-end
-
-local function CollectForeverFlask(missing, fo, class, restricted)
-    local override = flaskPickerOverride
-    flaskPickerOverride = nil
-    local dismissKey = "forever:flask"
-    local choice = fo.flaskChoiceByClass and fo.flaskChoiceByClass[class] or "auto"
-    local manual = choice == "off"
-    local pickerEnabled = fo.pickerEnabled == true
-    if _dismissedUntilLoad[dismissKey] or (manual and not pickerEnabled) then return end
-
-    local itemID, fallbackItem, actions
-    for _, flask in ipairs(ns.FvFlasks) do
-        if manual or choice == "auto" or choice == flask.key then
-            if not manual then
-                if not itemID then
-                    local _, owned = FvAvailable(flask, fo.flaskLowRank == true)
-                    itemID = owned
-                end
-                if choice == flask.key and fo.flaskHideNoItem == false then
-                    fallbackItem = flask.items[#flask.items]
-                end
-            end
-            if pickerEnabled then
-                for _, id in ipairs(flask.items) do
-                    local count = CachedGetItemCount(id)
-                    if count > 0 then
-                        actions = actions or {}
-                        actions[id] = count
-                    end
-                end
-            elseif itemID then
-                break
-            end
-        end
-    end
-    if not (itemID or fallbackItem or actions) then return end
-
-    -- Any active flask in the list controls the one reminder's countdown.
-    local left
-    for _, flask in ipairs(ns.FvFlasks) do
-        if restricted and not EABR.IsRuntimeNonSecret(flask.aura) then return end
-        local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, flask.aura)
-        if not ok or isSecret(aura) then return end
-        if aura then
-            local expiration = FvAuraExpiration(aura)
-            if not expiration then return end
-            left = expiration - GetTime()
-            break
-        end
-    end
-    local minutes = fo.flaskShowBelow or 1
-    if not FvNeeds(left, minutes > 0 and minutes * 60 or nil) then return end
-
-    local picker
-    if actions then
-        picker = { profile = fo, class = class, choice = choice, actions = actions }
-        if manual then
-            local saved = fo.flaskPickerByClass and fo.flaskPickerByClass[class]
-            itemID = saved and actions[saved] and saved or nil
-        elseif override and override.profile == fo and override.class == class
-            and override.choice == choice and actions[override.selectedID] then
-            itemID = override.selectedID
-            flaskPickerOverride = override
-        end
-    end
-    local e = AcquireEntry()
-    e.foreverFlask = picker
-    e.tooltipItem = itemID or fallbackItem
-    e.texture = (e.tooltipItem and C_Item.GetItemIconByID(e.tooltipItem))
-        or C_Item.GetItemIconByID(ns.FvFlasks[1].items[1]) or 134400
-    e.bagCount = itemID and CachedGetItemCount(itemID) or 0
-    e.desaturated = not itemID
-    e.mode = itemID and "macro" or "texture"
-    if itemID then e.macro = EABR.ForeverFoodMacro(itemID) end
-    if left then e.expireAt, e.expireTotal = GetTime() + left, left end
-    e.label = EllesmereUI.L("Flasks")
-    e.cat, e.dismissKey = "forever", dismissKey
-    missing[#missing + 1] = e
-end
+EABR.FvNeeds, EABR.FvLatestAuraExpiration = FvNeeds, FvLatestAuraExpiration
 
 local function FvWeaponPickerActions(choice, isImbue, class, wcat)
     local actions
@@ -1746,6 +1681,7 @@ local function AddStatConsumableEntry(missing, group, stat, itemID, expiration, 
     else
         e.mode = "macro"
         e.macro = ConsumableMacro(itemID)
+        e.bagCount = CachedGetItemUses(itemID)
         e.cooldownItemID = itemID
         e.foreverStatItems = choices
         e.foreverStatGroup = choices and group or nil
@@ -2065,8 +2001,14 @@ end
 -- buffs, Weapon Imbues for a class that has one, hunter Target Tracking,
 -- spell groups and custom spells, each entry marked fvSelf, which picks the
 -- Self Buffs sound in ResolveReminderSound) and Consumables (fo.whereToShow:
--- the rest, Weapon Stones and Oils included). Refresh then puts the fvSelf
--- entries first (EABR.FvSelfFirst).
+-- the rest, Weapon Stones and Oils included). Refresh then orders them like
+-- retail (EABR.FvOrder): self buffs, elixirs, stones and oils, flask, rest, food.
+-- Well Fed stays last: clicking anything after it would cancel eating.
+local FV_ELIXIR, FV_WEAPON, FV_FLASK, FV_REST, FV_FOOD = 1, 2, 3, 4, 5
+local fvSlot, fvSorted = {}, {}
+local function FvMark(missing, from, slot)
+    for i = from + 1, #missing do fvSlot[missing[i]] = slot end
+end
 function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
     local fo = db.profile.forever
     local itemShows = fo and not InCombat() and EABR.SectionShows(fo.whereToShow, inInstance)
@@ -2089,10 +2031,6 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
     local wantTemp = itemShows and fo.weapon == true
         and EABR.FvCustomConditionMet(weaponCond, inInstance) or false
     EABR.FvSyncWeaponEvents(wantImbue or wantTemp)
-    local flaskChoice = fo and fo.flaskChoiceByClass and fo.flaskChoiceByClass[playerClass]
-    local wantFlask = itemShows and not inPvP and playerClass and fo.flask == true
-        and not _dismissedUntilLoad["forever:flask"] and (flaskChoice ~= "off" or fo.pickerEnabled == true)
-    if not wantFlask then flaskPickerOverride = nil end
     local wantBag = itemShows and fo.sleepingBag == true and not inPvP
     local sleepBag = wantBag and EABR.FvSleepingBagOwned()
     -- The Arcane Censer, in dungeons only: its buff is read first, and the
@@ -2168,10 +2106,21 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
         and EABR.FvCustomConditionNeedsRoster(weaponCond) then
         wantCustomRoster = true
     end
+    local flaskCond = fo and fo.flask == true and fo.flaskCondition
+    if not wantCustomRoster and itemShows and not inPvP and flaskCond
+        and EABR.FvCustomConditionNeedsRoster(flaskCond) then
+        wantCustomRoster = true
+    end
+    local flaskShow, flaskExpireAt, flaskRemaining = false, nil, nil
+    if itemShows and not inPvP and fo.flask == true
+        and (EABR.FvFlaskChoice(fo, cls) ~= "off" or fo.pickerEnabled == true)
+        and EABR.FvCustomConditionMet(flaskCond, inInstance) then
+        flaskShow, flaskExpireAt, flaskRemaining = EABR.FvFlaskState(fo)
+    end
     EABR.FvSyncCustomRosterEvent(wantCustomRoster)
     -- A plain boolean: censer is the item ID, and the listener's sync compares by value.
     local bagListen = (wantImbue or wantTemp or sleepBag or (censer and true) or statConsumableNeeded
-        or statWaitsForItem or wantCustomBag or wantFlask) or false
+        or statWaitsForItem or wantCustomBag or flaskShow) or false
     EABR.FvSyncSleepBagWatch(wantBag and not sleepBag and not EABR._fvMaxLevel
         and not bagListen or false)
     EABR.FvSyncCenserWatch(censerMissing and not censer and not bagListen or false)
@@ -2183,6 +2132,7 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
     if watchSpellbook ~= (EABR._fvSpellbookEvents or false) then
         EABR.FvSyncSpellbookEvents(watchSpellbook)
     end
+    EABR.FvSyncTalentEvents(selfShows and EABR.FvTreeWatchWanted(fo, GetPlayerClass()) or false)
     local wellFedAllowed = itemShows and not inPvP and fo.wellFed
         and EABR.FvCustomConditionMet(wellFedCond, inInstance) or false
     local watchFood = wellFedAllowed
@@ -2200,6 +2150,7 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
     local auraLock = EllesmereUI.AuraKit.AurasRestricted()
     local ids = EABR._foreverIDs
     if not ids then ids = {}; EABR._foreverIDs = ids end
+    local restFrom = #missing
     if itemShows and fo.camp ~= false and open then
         ids[1] = EABR.CAMP_BENEFITS
         if not PlayerHasAuraByID(ids) and not (auraLock and not EABR.FvRanksReadable(ids)) then
@@ -2252,6 +2203,7 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
         local e = CollectSleepingBag(fo.sleepingBagShowBelow or 0, false, auraLock)
         if e then missing[#missing+1] = e end
     end
+    FvMark(missing, restFrom, FV_REST)
     local watchLevel = false
     local beforeStatCount = #missing
     if statConsumableNeeded then
@@ -2267,6 +2219,13 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
         if missing[idx].cooldownItemID then watchCooldown = true; break end
     end
     EABR.FvSyncConsumableItemEvents(statConsumableNeeded, watchLevel, watchCooldown)
+    if flaskShow then
+        local from = #missing
+        EABR.CollectForeverFlask(missing, fo, cls, flaskExpireAt, flaskRemaining)
+        FvMark(missing, from, FV_FLASK)
+    else
+        EABR.ClearForeverFlaskPicker()
+    end
     -- Arcane Censer: its buff missing and a censer in the bags (read above);
     -- the click uses the censer.
     if censer then
@@ -2351,6 +2310,7 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
                     end
                 end
                 missing[#missing+1] = e
+                fvSlot[e] = FV_FOOD
             end
         end
     else
@@ -2372,11 +2332,12 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
         coveredIDs, coveredNames = EABR.FvClassTracked(fo, GetPlayerClass())
         if coveredIDs then EABR.CollectClassBuffs(missing, fo, auraLock, ids, GetPlayerClass()) end
     end
+    local weaponFrom = #missing
     EABR.CollectForeverWeapons(missing, fo, GetPlayerClass(), wantImbue, wantTemp)
+    FvMark(missing, weaponFrom, FV_WEAPON)
     if itemShows and open then
         CollectForeverCustomConsumables(missing, fo, inInstance, auraLock, cls, ids)
     end
-    if wantFlask then CollectForeverFlask(missing, fo, playerClass, auraLock) end
     if not selfShows then return end
     local groups = fo.customGroups
     if groups and groups[1] then
@@ -2422,24 +2383,17 @@ function EABR.CollectForever(missing, inInstance, inPvP, playerClass)
     end
 end
 
--- Self Buffs ahead of Consumables from missing[first] on, each keeping its own order.
-do
-    local items = {}
-    function EABR.FvSelfFirst(missing, first)
-        local w, n = first, 0
+-- Groups missing[first] on: fvSelf entries, then by fvSlot (unmarked: elixirs), each group in its own order.
+function EABR.FvOrder(missing, first)
+    local n = 0
+    for slot = 0, FV_FOOD do
         for i = first, #missing do
             local e = missing[i]
-            if e.fvSelf then
-                missing[w] = e; w = w + 1
-            else
-                n = n + 1; items[n] = e
-            end
-        end
-        for i = 1, n do
-            missing[w] = items[i]; w = w + 1
-            items[i] = nil
+            if (e.fvSelf and 0 or fvSlot[e] or FV_ELIXIR) == slot then n = n + 1; fvSorted[n] = e end
         end
     end
+    for i = 1, n do missing[first + i - 1] = fvSorted[i]; fvSorted[i] = nil end
+    wipe(fvSlot)
 end
 
 -------------------------------------------------------------------------------
@@ -2659,7 +2613,7 @@ end
 -- re-arms them.
 function EABR.FvStandDown(keepSleepProgress)
     wipe(weaponPickerOverrides)
-    flaskPickerOverride = nil
+    EABR.ClearForeverFlaskPicker()
     SyncCampfireWatch(false)
     EABR.SyncForeverFoodWatch(false)
     EABR.FvSyncGroupWatch(nil, false)
@@ -2680,6 +2634,7 @@ function EABR.FvStandDown(keepSleepProgress)
     -- in use, and every pass of the timer would count it again).
     if not keepSleepProgress then EABR._fvSleepBag = nil end
     if EABR._fvSpellbookEvents then EABR.FvSyncSpellbookEvents(false) end
+    EABR.FvSyncTalentEvents(false)
     if EABR.ValidateOpenPicker then EABR.ValidateOpenPicker() end
     if EABR._durationTimer then
         EABR._durationTimer:Cancel()
@@ -2837,7 +2792,7 @@ local function Refresh()
             EABR.CollectForeverRaidBuffs(missing, playerClass, inInstance)
             local first = #missing + 1
             EABR.CollectForever(missing, inInstance, inPvP, playerClass)
-            EABR.FvSelfFirst(missing, first)
+            EABR.FvOrder(missing, first)
         else
             EABR.FvStandDown()
         end

@@ -10,7 +10,6 @@ if EUI_CLIENT_BLOCKED then return end -- pre-12.1 client failsafe (EllesmereUI_C
 -- in our own list (the Forever file's quest tools, read-only).
 -------------------------------------------------------------------------------
 local _, ns = ...
-if EllesmereUI.IS_FOREVER ~= true and ns.TRACKER_DEV ~= true then return end   -- RETAIL TRACKER GATE
 local EQT = ns.EQT
 local IsSecret = EllesmereUI.IsSecret
 local function Cfg(k) return EQT.Cfg(k) end
@@ -46,7 +45,7 @@ do
     -- Blizzard's tracker shows them (owner 2026-12-09); off on WoW Forever.
     qt.customItemButtons       = EllesmereUI.IS_FOREVER ~= true
     qt.customFlashUpdates      = false     -- flash objectives that just changed
-    qt.customQuestIcons        = "blizzard" -- none / blizzard / dynamic (the progress ring)
+    qt.customQuestIcons        = "blizzard" -- none / blizzard / map / dynamic (the progress ring)
     -- Quest Click Behavior (owner 2026-12-01; a key of its own: the removed
     -- Quest Click's customClickAction is never read): details / log. Open
     -- Quest Log by default (owner the same day; every profile put on it once,
@@ -406,8 +405,8 @@ local OBJ_RGB = OBJECTIVE_TRACKER_COLOR and OBJECTIVE_TRACKER_COLOR.Normal or { 
 local DONE_RGB = OBJECTIVE_TRACKER_COLOR and OBJECTIVE_TRACKER_COLOR.Complete or { r = 0.6, g = 0.6, b = 0.6 }
 
 local function TitleRGB(questID, complete)
-    if questID == C_SuperTrack.GetSuperTrackedQuestID() then return EQT.GetFocusRGB() end
-    if complete then return EQT.GetCompletedRGB() end
+    if EQT.FocusColorOn() and questID == C_SuperTrack.GetSuperTrackedQuestID() then return EQT.GetFocusRGB() end
+    if complete and EQT.CompletedColorOn() then return EQT.GetCompletedRGB() end
     -- Title Difficulty Colors: the game's own option (EQT.TitleDifficultyOn)
     if EQT.TitleDifficultyOn() then
         local r, g, b = EQT.QuestDifficultyRGB(questID)
@@ -550,15 +549,36 @@ end
 -- (owner 2026-11-29); the tooltip says which it is. Quest Icons
 -- (customQuestIcons, owner 2026-11-29): Blizzard (the default) draws these
 -- images and nothing else, the focused quest its own pair (owner 2026-11-29;
--- the same canvas as the plain pair); Dynamic draws the progress ring below
--- (Ring) and its own question mark; None shows no button. One table: the main
--- chunk is at Lua's 200-local cap.
+-- the same canvas as the plain pair); Map Style draws Blizzard's map button, a
+-- filled disc under its mark; Dynamic draws the progress ring below (Ring) and
+-- its own question mark; None shows no button. One table: the main chunk is at
+-- Lua's 200-local cap.
 local ART = {
     progress = "Interface\\AddOns\\EllesmereUIQuestTracker\\media\\quest-progress.png",
     complete = "Interface\\AddOns\\EllesmereUIQuestTracker\\media\\quest-complete.png",
     progressFocused = "Interface\\AddOns\\EllesmereUIQuestTracker\\media\\quest-progress_focused.png",
     completeFocused = "Interface\\AddOns\\EllesmereUIQuestTracker\\media\\quest-complete_focused.png",
 }
+-- An atlas at Blizzard's proportions to its 20 px map button.
+function ART.Atlas(tex, atlas, size)
+    local info = C_Texture.GetAtlasInfo(atlas)
+    tex:SetAtlas(atlas)
+    if info then tex:SetSize(info.width * size / 20, info.height * size / 20) end
+end
+
+-- Map Style's two layers, made the first time a button draws it.
+function ART.Map(b, complete, focused, size)
+    if not b.disc then
+        b.disc = b:CreateTexture(nil, "BACKGROUND")
+        b.disc:SetPoint("CENTER")
+        b.mark = b:CreateTexture(nil, "ARTWORK")
+        b.mark:SetPoint("CENTER")
+    end
+    ART.Atlas(b.disc, focused and "UI-QuestPoi-QuestNumber-SuperTracked" or "UI-QuestPoi-QuestNumber", size)
+    ART.Atlas(b.mark, complete and "UI-QuestIcon-TurnIn-Normal"
+        or (focused and "Quest-In-Progress-Icon-Brown" or "Quest-In-Progress-Icon-yellow"), size)
+end
+
 local function FocusOnEnter(self)
     EllesmereUI.ShowWidgetTooltip(self, self.id == C_SuperTrack.GetSuperTrackedQuestID()
         and STOP_SUPER_TRACK_QUEST or SUPER_TRACK_QUEST)
@@ -748,16 +768,17 @@ end
 
 local function ShowFocusButton(line, questID, complete, size)
     local b = FocusButton(line)
-    local dynamic = Cfg("customQuestIcons") == "dynamic"
-    -- Blizzard's images only: the focused quest takes its own pair (a focus
-    -- change renders the list, SUPER_TRACKING_CHANGED).
+    local style = Cfg("customQuestIcons")
+    local dynamic, map = style == "dynamic", style == "map"
+    -- Not Dynamic: the focused quest takes its own art (a focus change renders
+    -- the list, SUPER_TRACKING_CHANGED).
     local focused = not dynamic and questID == C_SuperTrack.GetSuperTrackedQuestID()
     -- The same quest painted again on a button on screen: its ring may sweep.
     local again = b.id == questID and b:IsVisible()
     b.id = questID
     b:Show()
-    if b.lastSize ~= size or b.lastComplete ~= complete or b.lastDynamic ~= dynamic or b.lastFocused ~= focused then
-        b.lastSize, b.lastComplete, b.lastDynamic, b.lastFocused = size, complete, dynamic, focused
+    if b.lastSize ~= size or b.lastComplete ~= complete or b.lastStyle ~= style or b.lastFocused ~= focused then
+        b.lastSize, b.lastComplete, b.lastStyle, b.lastFocused = size, complete, style, focused
         b:SetSize(size, size)
         local art = size * 1.6
         b.hl:SetSize(art, art)
@@ -776,7 +797,15 @@ local function ShowFocusButton(line, questID, complete, size)
             end
             b.ringMode = nil
         end
-        if complete then
+        -- Map Style has its own textures, so the image ones keep their coords.
+        b.ring:SetShown(not map)
+        if b.disc then
+            b.disc:SetShown(map)
+            b.mark:SetShown(map)
+        end
+        if map then
+            ART.Map(b, complete, focused, size)
+        elseif complete then
             b.ring:SetTexture(dynamic and Ring.COMPLETE or (focused and ART.completeFocused or ART.complete),
                 nil, nil, "TRILINEAR")
             b.ring:SetSize(size * 0.9 - 2, size * 0.9 - 2)
@@ -813,7 +842,8 @@ local function AddObjectives(questID, y, width, x)
         local text = logIndex and GetQuestLogCompletionText(logIndex)
             or C_QuestLog.GetNextWaypointText(questID) or QUEST_WATCH_QUEST_READY
         l, h = AcquireLine("obj", questID, "- " .. text, x, y, LineW(y, w))
-        local r, g, b = EQT.GetCompletedRGB()
+        local r, g, b = OBJ_RGB.r, OBJ_RGB.g, OBJ_RGB.b
+        if EQT.CompletedColorOn() then r, g, b = EQT.GetCompletedRGB() end
         l.text:SetTextColor(r, g, b, 1)
         return y + h + gap
     end
@@ -825,7 +855,9 @@ local function AddObjectives(questID, y, width, x)
     for i, obj in ipairs(objectives) do
         local text = obj.text
         if text and text ~= "" then
-            if obj.type == "progressbar" then
+            -- A progress objective names its percent; many of the game's
+            -- texts carry it already.
+            if obj.type == "progressbar" and not text:find("%", 1, true) then
                 text = text .. " (" .. math.floor(GetQuestProgressBarPercent(questID) or 0) .. "%)"
             end
             l, h = AcquireLine("obj", questID, "- " .. text, x, y, LineW(y, w), questID * 100 + i)
@@ -1575,6 +1607,15 @@ local function Render()
         local doneOpen = CharDB().ctDoneOpen
         local lastZone
         local zr, zg, zb = ZoneRGB()
+        -- Retail's world quests lead the list, above every quest group
+        -- whatever the sorting and grouping (no section on WoW Forever).
+        y = EQT.AddSections(y, width, titleX, objX, collapsed, "top", focusRise)
+        -- Under them, quests no zone groups take a header of their own, folded
+        -- as a zone is; with no world quest listed the list has none.
+        local plainShut
+        if y > 0 and not group and order[1] then
+            y, plainShut = EQT.CustomRows.Header("@quests", TRACKER_HEADER_QUESTS, y, width, collapsed)
+        end
         for _, questID in ipairs(order) do
             local zone = zoneOf[questID] or OTHER or "Other"
             if group and zone ~= lastZone then
@@ -1590,7 +1631,7 @@ local function Render()
                 -- as every quest after it does (a folded zone lists none).
                 y = y + h + 3 + (collapsed["z:" .. zone] and 0 or (Cfg("customQuestSpacing") or 4))
             end
-            if not (group and collapsed["z:" .. zone]) then
+            if not plainShut and not (group and collapsed["z:" .. zone]) then
                 local complete = C_QuestLog.IsComplete(questID) == true
                 local item
                 if itemSize then
@@ -1647,7 +1688,8 @@ local function Render()
             end
         end
         -- Retail's other sections (none on WoW Forever), in Blizzard's order:
-        -- the tracked kinds before the recipes, the area's tasks after them.
+        -- the tracked kinds before the recipes, the area's bonus objectives
+        -- after them.
         y = EQT.AddSections(y, width, titleX, objX, collapsed, false, focusRise)
         y = AddRecipes(y, width, titleX, objX, collapsed, zr, zg, zb)
         y = EQT.AddSections(y, width, titleX, objX, collapsed, true, focusRise)
@@ -2217,9 +2259,13 @@ local function ApplyBackground()
     if frame.topLineBelow ~= below or frame.hdrX ~= extra then
         frame.topLineBelow = below
         local ly = below and 1 - HEADER_H - extra or 0
+        -- Below Header hangs from the tracker itself, the line along the top
+        -- edge from the background, which on retail may reach higher (over
+        -- Blizzard's kept frames).
+        local on = below and frame or frame.bgHolder
         frame.topLine:ClearAllPoints()
-        frame.topLine:SetPoint("TOPLEFT", 0, ly)
-        frame.topLine:SetPoint("TOPRIGHT", 0, ly)
+        frame.topLine:SetPoint("TOPLEFT", on, "TOPLEFT", 0, ly)
+        frame.topLine:SetPoint("TOPRIGHT", on, "TOPRIGHT", 0, ly)
         if frame.hdrX ~= extra then
             frame.hdrX = extra
             header:SetHeight(HEADER_H + extra)
@@ -2235,6 +2281,7 @@ local function ApplyBackground()
     header.text:SetTextColor(hr, hg, hb)
     header.toggle:SetTextColor(hr, hg, hb)
     TintFilterToggle()
+    EQT.KeptLook()
 end
 
 -- The minimize sign keeps one box for "-" and "+" (the wider), centred on
@@ -2265,6 +2312,7 @@ local function RefreshFonts()
     header.text:SetText(TRACKER_HEADER_QUESTS)
     header.toggleFit = nil
     FitToggle()
+    EQT.KeptLook()
     Queue()
 end
 
@@ -2702,7 +2750,7 @@ end
 -- kinds). These defaults do nothing, so WoW Forever runs as before; the retail
 -- files replace them. All fields: the main chunk is at its local cap.
 -------------------------------------------------------------------------------
-function EQT.AddSections(y) return y end      -- (y, width, titleX, objX, collapsed, afterRecipes, rise): the next y
+function EQT.AddSections(y) return y end      -- (y, width, titleX, objX, collapsed, where, rise): the next y
 function EQT.SectionsAny() return false end   -- (folded): a section has a row to list
 function EQT.KindHeader() end                 -- (kind, id): Blizzard's block header button for a row
 function EQT.HeaderOpen() return true end     -- (header): the game lets a secure click reach it
@@ -2710,6 +2758,7 @@ function EQT.RetailBlocked() return false end -- hidden by a rule Blizzard's own
 function EQT.KeptVisible() end                -- (shown): the kept frames follow the tracker
 function EQT.KeptDirty() end                  -- the kept frames or the list's area changed: measured again
 function EQT.KeptSweep() end                  -- (module): a muted module of Blizzard's placed a block
+function EQT.KeptLook() end                   -- the header look or the background's paint changed
 function EQT.InitRetail() end                 -- the end of InitCustom
 function EQT.QuestGroup() end                 -- (questID): a group of its own under Group Quests by Zone
 EQT.cardKinds = { quest = true }              -- row kinds whose hover shows the quest card

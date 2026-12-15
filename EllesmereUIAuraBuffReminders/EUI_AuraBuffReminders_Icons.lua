@@ -1898,9 +1898,8 @@ ShowForeverItemMenu = function(btn)
                 and GetInventoryItemID("player", weapon.slot) == weapon.weaponID
         end
         if flask then
-            local choices = fo.flaskChoiceByClass
             return fo.flask == true and btn._foreverFlask == flask and GetPlayerClass() == flask.class
-                and (choices and choices[flask.class] or "auto") == flask.choice
+                and EABR.FvFlaskChoice(fo, flask.class) == flask.choice
         end
         if statItems then
             if not class or GetPlayerClass() ~= class or btn._foreverStatItems ~= statItems

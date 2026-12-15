@@ -548,6 +548,19 @@ local SETTING_BLACKLIST = {
     EllesmereUINameplates = {
         nameplateSize = true, -- reload-gated Blizzard Nameplate Size (the game reads its CVar at load)
         showFriendlyPets = true, -- its pet and minion CVars are written by the toggle's click alone (ns.ApplyPetCVars)
+        -- Independent Element Positions: one block that belongs to the base profile alone
+        -- (the Element Editor writes it as a whole), never captured, written or pruned
+        -- piecemeal by a spec or conditional layer.
+        independentAuraPositions = true,
+        auraPositionSchema = true,
+        auraPositionOffsets = true,
+        elementPositionOffsets = true,
+        independentLastSlots = true,
+        elementStrataOverrides = true,
+        elementGrowthOverrides = true,
+        elementAnchors = true,
+        independentArrowMode = true,
+        independentArrowSpacing = true,
     },
 }
 

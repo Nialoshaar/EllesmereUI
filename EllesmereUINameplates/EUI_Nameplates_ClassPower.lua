@@ -29,6 +29,7 @@ ns.NP_ENERGY_BAR = EllesmereUI.IS_FOREVER == true and (PLAYER_CLASS == "ROGUE" o
 local defaults, GetClassPowerClassColors = I.defaults, I.GetClassPowerClassColors
 local GetClassPowerCustomColor = I.GetClassPowerCustomColor
 local GetShowClassPower, SetClassPowerTopPush = I.GetShowClassPower, I.SetClassPowerTopPush
+local GetNativeClassPowerYOffset = I.GetNativeClassPowerYOffset or ns.GetClassPowerYOffset
 
 local p
 I.profileSetters[#I.profileSetters + 1] = function(v) p = v end
@@ -48,7 +49,7 @@ local classPowerWatcher
 local classPowerWatcherFrame  -- created on first enable, reused after every disable
 local classPowerType     -- Enum.PowerType value for the player's class resource, or nil
 local classPowerMax = 0  -- max pips for the resource
-local classPowerFormReq  -- required GetShapeshiftFormID() value, or nil if no form check needed
+local classPowerFormReq  -- required form ID (EllesmereUI.ShapeshiftFormID), or nil if no form check needed
 local CP_PIP_W, CP_PIP_H, CP_PIP_GAP = 8, 3, 2  -- pip geometry
 
 -- Optional pip shapes. Rectangle (default) and square are plain boxes (no mask); the rest are
@@ -326,7 +327,7 @@ end
 local function UpdateClassPowerOnPlate(plate)
     if not plate or not plate._cpPips then return end
     if not classPowerType
-       or (classPowerFormReq and GetShapeshiftFormID() ~= classPowerFormReq) then
+       or (classPowerFormReq and EllesmereUI.ShapeshiftFormID() ~= classPowerFormReq) then
         for i = 1, #plate._cpPips do
             plate._cpPips[i]:Hide()
             if plate._cpPips[i]._bg then plate._cpPips[i]._bg:Hide() end
@@ -363,6 +364,16 @@ local function UpdateClassPowerOnPlate(plate)
             anchorRelPoint = "BOTTOM"
             anchorFrame = plate.health
             yDir = -1
+        end
+    end
+
+    local pointX, pointY
+    if plate._npIndependentPositions then
+        local parent, relative, x, y, point, u, v = ns.NP_ElementPositions.Anchors.ClassPowerAnchor(plate)
+        if parent then
+            anchorFrame, anchorRelPoint, anchorPoint = parent, relative, point
+            cpXOff, cpYOff = x, y * yDir
+            pointX, pointY = u, v
         end
     end
 
@@ -634,13 +645,18 @@ local function UpdateClassPowerOnPlate(plate)
 
     local emptyCol = ns.GetClassPowerEmptyColor()
 
-    local leftAnchor = (anchorPoint == "BOTTOM") and "BOTTOMLEFT" or "TOPLEFT"
+    local leftAnchor = yDir == 1 and "BOTTOMLEFT" or "TOPLEFT"
 
     -- Energy bar: "inner" sits against the health bar and pushes the pips outward.
     local eShown = ns.CP_EnergyBarActive()
     local eInner = eShown and ns.GetClassPowerEnergyAnchor() == "inner"
     local eH = eShown and math.max(1, math.floor(ns.GetClassPowerEnergyHeight() / onePx + 0.5)) * onePx or 0
     local eGap = math.max(scaledGap, onePx)
+    if pointX then
+        -- Convert the selected point of the whole pip row to its native edge.
+        cpXOff = cpXOff + halfGroup - (pointX + 0.5) * groupW
+        cpYOff = cpYOff - (pointY + 0.5 * yDir) * scaledH * yDir - (eInner and (eH + eGap) or 0)
+    end
     local pipY = yDir * (cpYOff + (eInner and (eH + eGap) or 0))
 
     -- Engine-owned warrior charge fill: size and anchor the shared overlay
@@ -898,7 +914,7 @@ GetClassPowerTopPush = function(plate)
     if ns.GetClassPowerPos() ~= "top" then return 0 end
     if not plate or not plate.unit or not UnitIsUnit(plate.unit, "target") then return 0 end
     local cpScale = ns.GetClassPowerScale()
-    local cpYOff = ns.GetClassPowerYOffset()
+    local cpYOff = GetNativeClassPowerYOffset()
     -- Square-footprint shapes are taller than the flat rectangle pip.
     local h = ns.CP_SHAPE.SQUARE[ns.GetClassPowerShape()] and CP_PIP_W or CP_PIP_H
     local push = h * cpScale + cpYOff
@@ -916,7 +932,7 @@ SetClassPowerTopPush(GetClassPowerTopPush)
 -- Find the target plate and update pips
 local function RefreshClassPower()
     -- Form check (e.g. Druid combo points only in cat form)
-    if classPowerFormReq and GetShapeshiftFormID() ~= classPowerFormReq then
+    if classPowerFormReq and EllesmereUI.ShapeshiftFormID() ~= classPowerFormReq then
         -- Only need to hide pips on the target plate (others never have them)
         if ns._cachedTargetPlate then HideClassPowerOnPlate(ns._cachedTargetPlate) end
         return
@@ -932,7 +948,7 @@ end
 -- Called on target change and settings change (not on every power tick).
 local function RefreshClassPowerFull()
     -- Form check (e.g. Druid combo points only in cat form)
-    local formHidden = classPowerFormReq and GetShapeshiftFormID() ~= classPowerFormReq
+    local formHidden = classPowerFormReq and EllesmereUI.ShapeshiftFormID() ~= classPowerFormReq
     -- PERF: only the target plate shows pips; only it needs reposition for cpPush
     local tp = ns._cachedTargetPlate
     if tp and tp.unit then
@@ -1140,6 +1156,7 @@ ApplyClassPowerSetting = function()
     end
 end
 ns.ApplyClassPowerSetting = ApplyClassPowerSetting
+ns.NP_UpdateClassPowerOnPlate = UpdateClassPowerOnPlate
 ns.RefreshClassPower = RefreshClassPowerFull
 local function DarkenColor(r, g, b, factor)
     factor = factor or 0.60

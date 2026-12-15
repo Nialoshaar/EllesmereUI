@@ -2435,19 +2435,21 @@ initFrame:SetScript("OnEvent", function(self)
                 local lowRank = prefix .. "LowRank"
                 local hideNoItem = prefix .. "HideNoItem"
                 local showBelow = prefix .. "ShowBelow"
-                rows[#rows + 1] = { type="dropdown", label="Rank to Use", ddWidth=200,
-                  values={ high = "Highest Owned", low = "Lowest Owned" }, order={ "high", "low" },
-                  get=function() local f = FDB(); return f and f[lowRank] and "low" or "high" end,
-                  set=function(v) local f = FDB(); if f then f[lowRank] = v == "low"; RefreshAll() end end }
+                if prefix ~= "flask" then
+                    rows[#rows + 1] = { type="dropdown", label="Rank to Use", ddWidth=200,
+                      values={ high = "Highest Owned", low = "Lowest Owned" }, order={ "high", "low" },
+                      get=function() local f = FDB(); return f and f[lowRank] and "low" or "high" end,
+                      set=function(v) local f = FDB(); if f then f[lowRank] = v == "low"; RefreshAll() end end }
+                end
                 rows[#rows + 1] = { type="toggle", label="Hide When None in Bags",
                   tooltip=prefix == "flask" and EllesmereUI.L("Hides the reminder when the selected flask is missing. Turn off to show it greyed out. Auto only picks owned flasks.")
                       or "Off: a chosen item you do not carry still shows, greyed out.",
                   get=function() local f = FDB(); return not f or f[hideNoItem] ~= false end,
                   set=function(v) local f = FDB(); if f then f[hideNoItem] = v; RefreshAll() end end }
-                rows[#rows + 1] = { type="slider", label="Show Below (Minutes)", min=0, max=10, step=1,
+                rows[#rows + 1] = { type="slider", label="Show Below (Minutes)", min=0, max=prefix == "flask" and 30 or 10, step=1,
                   tooltip=prefix == "flask" and EllesmereUI.L("Show a reminder before the active flask runs out. 0 = only after it expires.")
                       or "0 = only once it has run out.",
-                  get=function() local f = FDB(); return f and f[showBelow] or 1 end,
+                  get=function() local f = FDB(); return f and f[showBelow] or (prefix == "flask" and 0 or 1) end,
                   set=function(v) local f = FDB(); if f then f[showBelow] = v; RefreshAll() end end }
                 if condKey then
                     CustomConditionCogRows(rows,
@@ -2583,8 +2585,14 @@ initFrame:SetScript("OnEvent", function(self)
 
             -- Class Buffs: one checkbox per buff of the class (ticked: its own
             -- default until picked, EABR.FvClassBuffOn)
-            if classBuffs and not EllesmereUI._prebuilding then
-                local items, byKey = {}, {}
+            if classBuffs then
+                local items, byKey, treeRows = {}, {}, {}
+                local _, _, trees = EllesmereUI.ForeverTalentTrees(nil, true)
+                local treeItems = {}
+                for i, tree in ipairs(trees or {}) do
+                    treeItems[i] = { key = i, label = tree.name, fixed = true,
+                        tooltip = "Hides the reminder while an unticked tree has the most points." }
+                end
                 for _, b in ipairs(classBuffs) do
                     local text, tip
                     if b.label then
@@ -2603,6 +2611,21 @@ initFrame:SetScript("OnEvent", function(self)
                     end
                     items[#items + 1] = { key = b.key, label = text, tooltip = tip }
                     byKey[b.key] = b
+                    local key = b.key
+                    treeRows[#treeRows + 1] = { type="reordercheck", label=text, ddWidth=160, undo=true,
+                      items=treeItems,
+                      get=function(i)
+                          local f = FDB(); local t = f and f.classBuffTrees and f.classBuffTrees[key]
+                          return not (t and t[i] == false)
+                      end,
+                      set=function(i, v)
+                          local f = FDB(); if not f then return end
+                          f.classBuffTrees = f.classBuffTrees or {}
+                          local t = f.classBuffTrees[key] or {}
+                          if v then t[i] = nil else t[i] = false end
+                          f.classBuffTrees[key] = next(t) ~= nil and t or nil
+                          RefreshAll()
+                      end }
                 end
                 if class == "HUNTER" then
                     items[#items + 1] = { key = "hunterTracking", label = "Target Tracking",
@@ -2610,32 +2633,42 @@ initFrame:SetScript("OnEvent", function(self)
                     items[#items + 1] = { key = "huntersMark", label = _G._EABR_SpellName(1130, "Hunter's Mark"),
                         tooltip = "Only out of combat." }
                 end
-                local isOn = _G._EABR_FvClassBuffOn
                 local rgn = selfRegions[classIdx]
-                local cbDD, cbDDRefresh = EllesmereUI.BuildVisOptsCBDropdown(
-                    rgn, 170, rgn:GetFrameLevel() + 2, items,
-                    function(key)
-                        local f = FDB()
-                        if key == "hunterTracking" then return f and f.hunterTracking == true end
-                        if key == "huntersMark" then return f and f.huntersMark == true end
-                        return isOn(byKey[key], f and f.classBuffPicks)
-                    end,
-                    function(key, v)
-                        local f = FDB(); if not f then return end
-                        if key == "hunterTracking" then
-                            f.hunterTracking = v and true or false
-                        elseif key == "huntersMark" then
-                            f.huntersMark = v and true or false
-                        else
-                            f.classBuffPicks = f.classBuffPicks or {}
-                            f.classBuffPicks[key] = v and true or false
-                        end
-                        RefreshAll()
-                    end, nil, nil, nil, nil, nil, { undo = true })
-                EllesmereUI.PanelPP.Point(cbDD, "RIGHT", rgn, "RIGHT", -20, 0)
-                rgn._control = cbDD
-                rgn._lastInline = nil
-                EllesmereUI.RegisterWidgetRefresh(cbDDRefresh)
+                if not EllesmereUI._prebuilding then
+                    local isOn = _G._EABR_FvClassBuffOn
+                    local cbDD, cbDDRefresh = EllesmereUI.BuildVisOptsCBDropdown(
+                        rgn, 170, rgn:GetFrameLevel() + 2, items,
+                        function(key)
+                            local f = FDB()
+                            if key == "hunterTracking" then return f and f.hunterTracking == true end
+                            if key == "huntersMark" then return f and f.huntersMark == true end
+                            return isOn(byKey[key], f and f.classBuffPicks)
+                        end,
+                        function(key, v)
+                            local f = FDB(); if not f then return end
+                            if key == "hunterTracking" then
+                                f.hunterTracking = v and true or false
+                            elseif key == "huntersMark" then
+                                f.huntersMark = v and true or false
+                            else
+                                f.classBuffPicks = f.classBuffPicks or {}
+                                f.classBuffPicks[key] = v and true or false
+                            end
+                            RefreshAll()
+                        end, nil, nil, nil, nil, nil, { undo = true })
+                    EllesmereUI.PanelPP.Point(cbDD, "RIGHT", rgn, "RIGHT", -20, 0)
+                    rgn._control = cbDD
+                    rgn._lastInline = nil
+                    EllesmereUI.RegisterWidgetRefresh(cbDDRefresh)
+                end
+
+                if treeItems[1] then
+                    EllesmereUI.BuildInlineCog(rgn, {
+                        title = "Class Buff Conditions",
+                        rows = treeRows,
+                        minWidth = 320,
+                    })
+                end
             end
 
             y = BuildForeverCustomRows(parent, y,
@@ -2784,15 +2817,22 @@ initFrame:SetScript("OnEvent", function(self)
                 EllesmereUI.L("Reminds you when a flask is missing. Click to use the shown flask. With Action Picker enabled, right-click to choose a flask."),
                 "flask")
             local flaskValues, flaskOrder = { auto = "Auto", off = "Off" }, { "auto", "off" }
-            for _, flask in ipairs(ns.FvFlasks or {}) do
-                flaskValues[flask.key] = _G._EABR_SpellName(flask.aura, flask.name)
+            for _, flask in ipairs(_G._EABR_FV_FLASKS or {}) do
+                flaskValues[flask.key] = C_Item.GetItemNameByID(flask.item) or flask.name
                 flaskOrder[#flaskOrder + 1] = flask.key
             end
-            local flaskRow = ClassChoiceRow(EllesmereUI.L("Flask to Use"), "flaskChoiceByClass", nil, flaskValues, flaskOrder)
+            local flaskRow = ClassChoiceRow(EllesmereUI.L("Flask to Use"), "flaskByClass", nil, flaskValues, flaskOrder)
+            local setFlaskChoice = flaskRow.set
+            flaskRow.get = function() return ns.ForeverFlaskChoice and ns.ForeverFlaskChoice(FDB(), class) or "auto" end
+            flaskRow.set = function(v)
+                local f = FDB()
+                if f and f.flaskChoiceByClass then f.flaskChoiceByClass[class] = nil end
+                setFlaskChoice(v)
+            end
             local elixirs = ElixirsSlot()
             y = BuildForeverCustomConsumableRows(parent, y, elixirs,
                 function(rgn) DressElixirsSlot(rgn, class, elixirs) end, flasksSlot,
-                function(rgn) BuildForeverConsumableCog(rgn, flasksLabel, "flask", { flaskRow }, "flask") end)
+                function(rgn) BuildForeverConsumableCog(rgn, flasksLabel, "flask", { flaskRow }, "flask", "flaskCondition") end)
 
             -- No preview header here, so no click-to-scroll mappings to wire.
             return math.abs(y)
