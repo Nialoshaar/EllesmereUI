@@ -983,8 +983,8 @@ local function AddSetGearOptions(root)
         end)
 end
 
--- the reagent bag's switches and its items' icon (they were on the options page)
-local BADGE_SIZES = { 8, 10, 12, 14, 16, 18, 20, 22, 24 }
+-- the reagent bag's switches (they were on the options page; its items' icon
+-- is a look, back on the options page's EXTRAS)
 local function AddReagentOptions(root)
     local p = BP()
     if not EllesmereUI.IS_FOREVER then
@@ -997,23 +997,6 @@ local function AddReagentOptions(root)
         function() return p.bagCategorizeReagents == true end,
         function(v) p.bagCategorizeReagents = v end,
         EllesmereUI.L("Files reagent bag items under their normal categories."))
-    local badges = ns.BAG_REAGENT_BADGES
-    if not badges then return end
-    local sub = root:CreateButton(EllesmereUI.L("Reagent Bag Icon"))
-    sub.tip = EllesmereUI.L("Also keeps reagent bag stacks from merging in Merge Duplicate Items.")
-    local function Is(k) return (badges.styles[p.bagReagentBadge] and p.bagReagentBadge or "none") == k end
-    local function Set(k) p.bagReagentBadge = k; Refresh() end
-    -- its size first, dimmed until an icon is picked
-    local size = sub:CreateButton(EllesmereUI.L("Reagent Bag Icon Size"))
-    size.off = not badges.styles[p.bagReagentBadge]
-    size.offTip = EllesmereUI.DisabledTooltip("Reagent Bag Icon")
-    local function IsSize(v) return (tonumber(p.bagReagentBadgeSize) or 12) == v end
-    local function SetSize(v) p.bagReagentBadgeSize = v; Refresh() end
-    for _, v in ipairs(BADGE_SIZES) do size:CreateRadio(tostring(v), IsSize, SetSize, v) end
-    for _, k in ipairs(badges.order) do
-        local st = badges.styles[k]
-        sub:CreateRadio(st and ("|A:" .. st.atlas .. ":12:12|a " .. EllesmereUI.L(st.label)) or EllesmereUI.L("None"), Is, Set, k)
-    end
 end
 
 local function AddRecentOptions(root)
@@ -1042,18 +1025,38 @@ local function AddRecentOptions(root)
         EllesmereUI.L("Shows one entry per item with the amount picked up."))
 end
 
+-- slot sub-headers in the gear categories (they were on the options page);
+-- Compact Slot Groups only under the Grid display
+local function AddSlotGroupOptions(root)
+    local p = BP()
+    local dc = p.bagDisabledCategories
+    local armorOff = dc and dc["Armor"] == true
+    local function Relayout(key)
+        return function(v)
+            p[key] = v and true or false
+            EUI_Bags:ResetLayoutWidths()
+        end
+    end
+    local bySlot = Switch(root, EllesmereUI.L("Group Gear by Slot"), function() return p.bagArmoryGroupBySlot == true end,
+        Relayout("bagArmoryGroupBySlot"),
+        EllesmereUI.L("Adds equip-slot sub-headers to The Armory, Weapons / Trinkets, Armor and Item Set Gear."))
+    bySlot.off = armorOff
+    bySlot.offTip = EllesmereUI.DisabledTooltip("Armor")
+    local mode = p.bagDisplayMode
+    if mode == "list" or mode == "compact" then return end
+    local compact = Switch(root, EllesmereUI.L("Compact Slot Groups"), function() return p.bagCompactArmorySlotGroups == true end,
+        Relayout("bagCompactArmorySlotGroups"), EllesmereUI.L("Places smaller slot groups side by side."))
+    compact.off = armorOff or p.bagArmoryGroupBySlot ~= true
+    compact.offTip = EllesmereUI.DisabledTooltip(armorOff and "Armor" or "Group Gear by Slot")
+end
+
 -- the cog's entries: rename, change icon (not a group's), color, then the
 -- rest of the sidebar's own entries for it (ns.AddCategoryMenu)
 local function FillMenu(root, row)
     local key, name, group = row.menuKey, row.menuName, row.menuGroup
     local CM = _G.EUI_CategoryManager
-    -- the all items view: a view, not a category, so only its own switch
-    if key == "shards" then
-        ns.Shards.AddMenu(root)
-        return
-    end
-    -- the sort icon's options, gold tracking's coins
-    if key == "topbar:sort" or key == "money:goldtrack" then
+    -- the sort icon's options, the slot count's
+    if key == "topbar:sort" or key == "free:count" then
         ns.PanelRowMenu(root, key)
         return
     end
@@ -1063,14 +1066,12 @@ local function FillMenu(root, row)
         root:CreateButton(EllesmereUI.L("Remove"), function() ns.RemoveCustomCurrency(-cur) end)
         return
     end
-    if key == "reagent:warn" then
-        ns.Reagents.AddMenu(root)
-        return
-    end
+    -- the all items view: a view, not a category, so only its own switches
     if key == "view:all" then
         local p = BP()
         Switch(root, EllesmereUI.L("Nest by Expansion"), function() return p.bagNestByExpansion == true end,
             function(v) p.bagNestByExpansion = v end, EllesmereUI.L("Groups each category's items by expansion."))
+        AddSlotGroupOptions(root)
         return
     end
     do
@@ -1762,7 +1763,12 @@ function RESETS.cats(p)
 end
 
 function RESETS.money(p) p.bagHideCoins = nil; ns.ApplyCoins(MONEY) end
-function RESETS.free(p) p.bagFreeSlots = nil end
+-- free slots, and the slot count's settings written as their defaults
+function RESETS.free(p)
+    p.bagFreeSlots = nil
+    p.bagSlotCountFormat, p.bagSlotCountInFooter, p.bagSeparateFifthSlot = "used_total", false, false
+    p.bagHideSlotCount = false
+end
 
 -- currencies: back to the ones the game tracks, in its order (custom ones stay listed, off)
 function RESETS.currencies(p)
@@ -1775,15 +1781,6 @@ function RESETS.currencies(p)
         co[info.currencyTypesID] = i
     end
     p.bagCurrencyMenuOrder = nil
-end
-
-function RESETS.reagents(p)
-    p.bagReagentKeep, p.bagReagentWarn, p.bagReagentWarnPct = nil, nil, nil
-    if EUI_Bags.SyncHeaderIcons then EUI_Bags:SyncHeaderIcons() end
-end
-
-function RESETS.classtools()
-    if ns.ClassTools then ns.ClassTools.Reset() end
 end
 
 function ns.CanResetSection(key) return RESETS[key] ~= nil end
@@ -1802,8 +1799,17 @@ function ns.AskResetSection(key, name)
 end
 
 -------------------------------------------------------------------------------
---  top bar icons and gold tracking: moved here from the bags options page
+--  top bar icons and the slot count: moved here from the bags options page
 -------------------------------------------------------------------------------
+-- the slot count's forms (bagSlotCountFormat), Used / Total unless set
+local SLOT_COUNT_FORMATS = {
+    { "used_total", "Used / Total" }, { "free_total", "Free / Total" }, { "free", "Free" },
+}
+local function SlotCountFormat()
+    local v = BP().bagSlotCountFormat
+    return (v == "free_total" or v == "free") and v or "used_total"
+end
+
 -- Bag Top Bar Icons: on unless set false
 local function SetTopIcon(key, v)
     local p = BP()
@@ -1863,11 +1869,11 @@ function ns.ToggleHideEmpty()
     Refresh()
 end
 
-function ns.GoldTrackingRow()
-    local L = EllesmereUI.GetGoldLedger()
-    return { label = EllesmereUI.L("Gold Tracking and History"), icon = 133784, on = L.IsTracking(),
-        key = "money:goldtrack", tip = EllesmereUI.L("Shows gold from all your characters on hover."),
-        toggle = function() L.SetTracking(not L.IsTracking()) end }
+-- Hide 'Add Category' Tab (off unless set true)
+function ns.ToggleHideAddCategory()
+    local p = BP()
+    p.bagHideAddCategory = p.bagHideAddCategory ~= true
+    Refresh()
 end
 
 -- Sort to Bottom: MultiBag and the bank sort through Blizzard, whose fill
@@ -1894,24 +1900,19 @@ function ns.PanelRowMenu(root, key)
         local e = root:CreateCheckbox(EllesmereUI.L("Sort to Bottom"), function() return p.bagSortToBottom == true end,
             function() SetSortToBottom(p.bagSortToBottom ~= true) end)
         e.tip = EllesmereUI.L("Packs items into the last slots, leaving empty ones on top. Not for category views.")
-    elseif key == "money:goldtrack" then
-        local sub = root:CreateButton(EllesmereUI.L("Show Coins"))
-        sub.off = not EllesmereUI.GetGoldLedger().IsTracking()
-        sub.offTip = EllesmereUI.DisabledTooltip("Gold Tracking and History")
-        local function Is(v) return p.bagGoldCoins == v end
-        local function Set(v) p.bagGoldCoins = v end
-        sub:CreateRadio(EllesmereUI.L("Only Gold"), Is, Set, "gold")
-        sub:CreateRadio(EllesmereUI.L("Gold and Silver"), Is, Set, "silver")
-        sub:CreateRadio(EllesmereUI.L("Gold, Silver and Copper"), Is, Set, "copper")
+    elseif key == "free:count" then
+        -- the bags' slot count: its form, where it shows, and WoW Forever's fifth bag apart
+        local function Is(v) return SlotCountFormat() == v end
+        local function Set(v) p.bagSlotCountFormat = v; Refresh() end
+        for _, f in ipairs(SLOT_COUNT_FORMATS) do root:CreateRadio(EllesmereUI.L(f[2]), Is, Set, f[1]) end
+        root:CreateDivider()
+        Switch(root, EllesmereUI.L("Show in Footer"), function() return p.bagSlotCountInFooter == true end,
+            function(v) p.bagSlotCountInFooter = v and true or false end,
+            EllesmereUI.L("Moves the slot count to the bottom-left of the gold bar, including separate reagent or fifth bag counts."))
         if EllesmereUI.IS_FOREVER then
-            local GL = EllesmereUI.GetGoldLedger()
-            local fac = root:CreateButton(EllesmereUI.L("Factions"))
-            fac.off = not GL.IsTracking()
-            fac.offTip = EllesmereUI.DisabledTooltip("Gold Tracking and History")
-            local function IsF(v) return GL.FactionMode() == v end
-            local function SetF(v) GL.SetFactionMode(v) end
-            fac:CreateRadio(EllesmereUI.L("My Faction"), IsF, SetF, "faction")
-            fac:CreateRadio(EllesmereUI.L("All Factions"), IsF, SetF, "all")
+            Switch(root, EllesmereUI.L("Separate 5th Bag Slot Counter"), function() return p.bagSeparateFifthSlot == true end,
+                function(v) p.bagSeparateFifthSlot = v and true or false end,
+                EllesmereUI.L("Counts the fifth bag apart from your other bags."))
         end
     end
 end
@@ -1923,6 +1924,14 @@ local function ToggleCoin(k)
     if AnyHidden() then Hook() end
     ns.ApplyCoins(MONEY)
     Changed()
+end
+
+-- the slot count in the bag window's top bar or footer (bagHideSlotCount). On ns:
+-- the panel's build is at Lua 5.1's 60-upvalue limit, and ns is already one of them.
+function ns.ToggleSlotCount()
+    local p = BP()
+    p.bagHideSlotCount = p.bagHideSlotCount ~= true
+    Refresh()
 end
 
 -- a bag type's free slots in the footer (bagFreeSlots, by type key)
@@ -2086,6 +2095,53 @@ StopCurDrag = function(drop)
         return
     end
     Paint()
+end
+
+-- Click to Edit Anything's link into the panel (ns.ShowCustomizationSection):
+-- the section it opened (a key of Paint's Section calls) and the row in it
+-- (a label, or a currency's id), outlined as the options page outlines a
+-- linked setting until the panel closes or the next link. Rows are pooled, so
+-- every paint finds the outline's place again by those keys.
+local focus = {}
+local focusHL
+local function PlaceFocus()
+    local f = focusHL
+    if not (f and focus.key) then return end
+    local hi, head
+    for i = 1, #heads do
+        local h = heads[i]
+        if h:IsShown() and h.key == focus.key then hi, head = i, h; break end
+    end
+    if not head then f:Hide(); return end
+    local nextHead = heads[hi + 1]
+    if nextHead and not nextHead:IsShown() then nextHead = nil end
+    local row, want = nil, focus.row
+    if want ~= nil then
+        local wantL = type(want) == "string" and EllesmereUI.L(want) or nil
+        local top, stop = head:GetTop(), nextHead and nextHead:GetTop()
+        for i = 1, #rows do
+            local r = rows[i]
+            local rt = r:IsShown() and r:GetTop()
+            if rt and top and rt < top and (not stop or rt > stop) then
+                local text = r.label:GetText()
+                if (type(want) == "number" and r.curID == want) or (wantL and (text == wantL or text == want)) then
+                    row = r
+                    break
+                end
+            end
+        end
+    end
+    f:ClearAllPoints()
+    if row then
+        f:SetPoint("TOPLEFT", row, "TOPLEFT", 2, 0)
+        f:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -2, 0)
+    else
+        f:SetPoint("TOPLEFT", head, "TOPLEFT", 2, 0)
+        f:SetPoint("BOTTOMRIGHT", nextHead or panel.body, nextHead and "TOPRIGHT" or "BOTTOMRIGHT", -2, 4)
+    end
+    f:SetFrameLevel(panel.body:GetFrameLevel() + 20)
+    f:Show()
+    return row or head, row ~= nil
 end
 
 Paint = function()
@@ -2382,6 +2438,9 @@ Paint = function()
         Put(EllesmereUI.L("Hide Empty"), 133633, BP().bagHideEmptyCategories ~= false, nil,
             ns.ToggleHideEmpty, nil, nil, false, nil,
             { tip = EllesmereUI.L("Takes empty categories out of the sidebar. A category's own Show When Empty or Hide When Empty wins.") })
+        -- the sidebar's Add Category tab, with the tab's own icon (it was on the options page)
+        Put(EllesmereUI.L("Hide 'Add Category' Tab"), 134400, BP().bagHideAddCategory == true, nil,
+            ns.ToggleHideAddCategory)
         LineUnder(was)
         local list = CategoryRows()
         -- searching: a group shows with any member that matches, all its members when its name does
@@ -2455,40 +2514,22 @@ Paint = function()
         Put(EllesmereUI.L("Gold"), COIN_ICONS.gold, not hide.gold, nil, function() ToggleCoin("gold") end, true)
         Put(EllesmereUI.L("Silver"), COIN_ICONS.silver, not hide.silver, nil, function() ToggleCoin("silver") end, true)
         Put(EllesmereUI.L("Copper"), COIN_ICONS.copper, not hide.copper, nil, function() ToggleCoin("copper") end, true)
-        if ns.GoldTrackingRow then
-            local t = ns.GoldTrackingRow()
-            Put(t.label, t.icon, t.on, nil, function()
-                t.toggle()
-                Paint()
-            end, nil, nil, false, nil, { menuKey = t.key, menuName = t.label, tip = t.tip })
-        end
     end
 
+    -- the bags' slot count (its box shows or hides it; its menu sets the form), then
     -- the bag types equipped now, each with its free / total slots
     if ns.FreeSlotTypes and Section("free", EllesmereUI.L("Free Slots")) then
+        local was = nRow
+        local fmt = SlotCountFormat()
+        for _, f in ipairs(SLOT_COUNT_FORMATS) do
+            if f[1] == fmt then fmt = EllesmereUI.L(f[2]) end
+        end
+        Put(EllesmereUI.L("Slot Count"), "bag-main", BP().bagHideSlotCount ~= true, fmt, ns.ToggleSlotCount, nil, true, false, nil,
+            { menuKey = "free:count", menuName = EllesmereUI.L("Slot Count Format") })
+        LineUnder(was)
         local shown = BP().bagFreeSlots or NO_OPT
         for _, t in ipairs(ns.FreeSlotTypes()) do
             Put(t.label, t.icon, shown[t.key] == true, t.free .. " / " .. t.total, function() ToggleFree(t.key) end)
-        end
-    end
-
-    -- wow forever: low reagent warning, dimmed on classes without a use (EUI_Bags_Reagents.lua)
-    if ns.Reagents and Section("reagents", EllesmereUI.L("Reagents")) then
-        for _, t in ipairs(ns.Reagents.Rows()) do
-            Put(t.label, t.icon, t.on, nil, function()
-                t.toggle()
-                Paint()
-            end, nil, nil, false, nil, { menuKey = t.key, menuName = t.label, dim = t.dim, tip = t.tip })
-        end
-    end
-
-    -- wow forever: pet food, lockboxes, old conjured items, extra shards (EUI_Bags_ClassTools.lua)
-    if ns.ClassTools and Section("classtools", EllesmereUI.L("Class Tools")) then
-        for _, t in ipairs(ns.ClassTools.Rows()) do
-            Put(t.label, t.icon, t.on, nil, function()
-                t.toggle()
-                Paint()
-            end, nil, nil, false, nil, { menuKey = t.key, menuName = t.label, dim = t.dim, tip = t.tip })
         end
     end
 
@@ -2557,6 +2598,8 @@ Paint = function()
     panel.body:SetHeight(-y + 6)
     bodyRest = -y + 6 - menuH
     panel.scroll:Clamp()
+    -- through the panel: Paint is at Lua 5.1's 60 upvalues
+    panel.placeFocus()
 end
 
 -------------------------------------------------------------------------------
@@ -2727,6 +2770,7 @@ local function Build()
     end)
     scroll:SetScript("OnSizeChanged", function(self) self:Clamp() end)
     panel.scroll, panel.body = scroll, body
+    panel.placeFocus = PlaceFocus  -- a link's outline (ns.ShowCustomizationSection)
     panel:SetScript("OnShow", function()
         tabsDue = true
         Paint()
@@ -2739,6 +2783,9 @@ local function Build()
         StopDrag(false)
         StopCatDrag(false)
         StopCurDrag(false)
+        -- a link's outline lasts until the panel closes
+        focus.key, focus.row = nil, nil
+        if focusHL then focusHL:Hide() end
         search:SetText("")
         search:ClearFocus()
         if self:IsShown() and not EUI_Bags:IsShown() then
@@ -2775,6 +2822,52 @@ function ns.OpenCustomization()
     return true
 end
 
+-- The outline fades in as the options page's does (to 0.5 in 0.3 s); its
+-- OnUpdate runs only while it fades.
+local function FadeFocus(self, elapsed)
+    self.t = self.t + elapsed
+    if self.t >= 0.3 then
+        self:SetAlpha(0.5)
+        self:SetScript("OnUpdate", nil)
+        return
+    end
+    self:SetAlpha(0.5 * self.t / 0.3)
+end
+
+-- Click to Edit Anything's link to a setting of the panel: the panel opens
+-- (the bags first) at section key, open, unfiltered and scrolled to, with the
+-- section outlined, or only its row named by row (a label, or a currency's
+-- id). No key: the panel opens as it was. False when the bags cannot open.
+function ns.ShowCustomizationSection(key, row)
+    if not ns.OpenCustomization() then return false end
+    if not key then return true end
+    local p = BP()
+    if type(p.bagVisOpen) ~= "table" then p.bagVisOpen = {} end
+    p.bagVisOpen[key] = true
+    CloseMenu(true)
+    if not focusHL then
+        focusHL = CreateFrame("Frame", nil, panel.body)
+        local c = EllesmereUI.ELLESMERE_GREEN
+        EUI.PanelPP.CreateBorder(focusHL, c.r, c.g, c.b, 1, 1, "OVERLAY", 7)
+        focusHL:Hide()
+    end
+    focus.key, focus.row = key, row
+    -- the search box repaints as it clears; a filter would hide the section
+    if panel.search:GetText() ~= "" then panel.search:SetText("") end
+    Paint()
+    local target, isRow = PlaceFocus()
+    if target then
+        -- a row keeps its section header in view above it
+        local off = panel.body:GetTop() - target:GetTop()
+        panel.scroll:SetVerticalScroll(math.max(off - (isRow and SEC_H or 0), 0))
+        panel.scroll:Clamp()
+        focusHL.t = 0
+        focusHL:SetAlpha(0)
+        focusHL:SetScript("OnUpdate", FadeFocus)
+    end
+    return true
+end
+
 function ns.CustomizeButton(header)
     if not button then
         button = ns.SmallIconButton(header, "Interface\\AddOns\\EllesmereUIBags\\Media\\customize.png", nil, function() return EllesmereUI.L("Customization") end, function()
@@ -2785,6 +2878,8 @@ function ns.CustomizeButton(header)
     end
     return button
 end
+-- Click to Edit Anything reads the brush (nil until built)
+function ns.BuiltCustomizeButton() return button end
 
 -- every footer layout: one sync a frame later, once the footer has its new
 -- height. a whole paint only while a section showing counts is open (free

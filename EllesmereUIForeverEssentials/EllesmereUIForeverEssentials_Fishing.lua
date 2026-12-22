@@ -231,7 +231,9 @@ local function Hold(set, cvars)
     for name, value in pairs(cvars) do
         local cur = C_CVar.GetCVar(name)
         local want = cur and CVarText(value(tonumber(cur) or 0))
-        if cur ~= nil and cur ~= want and EllesmereUI.HoldCVar(name, want, "EllesmereUIForeverEssentials") then
+        -- Through Sparkles' write (module.OwnCVarWrite): it holds SoftTargetInteract
+        -- too, and must not read this session's write as the player's change.
+        if cur ~= nil and cur ~= want and module.OwnCVarWrite(EllesmereUI.HoldCVar, name, want, "EllesmereUIForeverEssentials") then
             was[name] = cur
         end
     end
@@ -248,9 +250,12 @@ local function Release(set)
     local was = held and held[set]
     if not was then return end
     for name, value in pairs(was) do
-        EllesmereUI.ReleaseCVar(name, value, "EllesmereUIForeverEssentials")
+        module.OwnCVarWrite(EllesmereUI.ReleaseCVar, name, value, "EllesmereUIForeverEssentials")
     end
     held[set] = nil
+    -- Sparkles leaves the soft interact CVars a session holds alone: its holds
+    -- and hand-backs wait for this.
+    if set == "reel" then module.SoftHoldsAgain() end
 end
 
 -------------------------------------------------------------------------------

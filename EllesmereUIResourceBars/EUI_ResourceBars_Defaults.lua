@@ -473,6 +473,7 @@ local DEFAULTS = {
             shieldRow     = false, -- true = an equipped shield shows the Off Hand row, labelled Shield
             wandAsMainHand = false,
             queueMainHandOnly = false, -- true = a queued attack shows on the Main Hand row only
+            queueIcon     = "off", -- "center" / "right" = the queued attack's icon there on the Main Hand row
             combineHands  = false,  -- off hand as a spark on the Main Hand bar instead of its own row
             textSize      = 11,
             rangeCheck    = true,   -- dim rows whose target is out of auto-attack range

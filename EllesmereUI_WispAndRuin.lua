@@ -18,8 +18,9 @@ local SHEET = "Interface\\AddOns\\EllesmereUIWispAndRuin\\Media\\shared\\veilkin
 
 -- EllesmereUIDB.wispAndRuin. enabled: the switch. flight, rested, world: the
 -- places the button shows in. Without a default: pos (where Unlock Mode put
--- the button) and suspended (a game waits to be resumed, kept here so the
--- button can say so without loading the game's own saved data).
+-- the button), suspended (a game waits to be resumed), size (how large the
+-- player set the game's window: Size) and iconScale (how large the player set
+-- the button: IconScale).
 local DEFAULTS = { enabled = false, flight = true, rested = true, world = false }
 local UNLOCK_KEY = "WispAndRuin"
 local SIZE = 34                                                       -- the button, a square
@@ -41,8 +42,50 @@ local function Cfg()
     return c
 end
 
+-- How large the button is drawn: SIZE times a share from 1 to ICON_MOST. With
+-- nothing chosen (or fresh) the share goes by the screen's height: ICON_MOST
+-- from 2160 pixels, 1 under that.
+local ICON_MOST = 2
+local function IconScale(fresh)
+    local v = not fresh and Get("iconScale")
+    if v then return math.max(1, math.min(ICON_MOST, v)) end
+    local _, high = GetPhysicalScreenSize()
+    return (high or 0) >= 2160 and ICON_MOST or 1
+end
+
+-- The button's side: SIZE itself at a share of 1, else that many times it on
+-- a whole number of the screen's pixels.
+local function Side()
+    local k = IconScale()
+    if k == 1 then return SIZE end
+    return EllesmereUI.PP.Snap(SIZE * k)
+end
+
+-- How large the game's window is drawn: how many of the screen's pixels stand
+-- to one unit of its playfield, which is 860 of them across. From 1 (860
+-- pixels) to MOST, where its paintings (1720 pixels across) stand pixel for
+-- pixel; the interface's scale has no part in a size that was chosen. With
+-- nothing chosen (or fresh) it goes by the screen's height: 1 under 1440
+-- pixels, 1.5 from there, 1.75 from 2160, and never smaller than the window
+-- is laid at the interface's own scale (a unit of it larger than a pixel)
+-- up to that 1.75. The largest size is only ever chosen.
+local MOST = 2
+local function Size(fresh)
+    local v = not fresh and Get("size")
+    if v then return math.max(1, math.min(MOST, v)) end
+    local _, high = GetPhysicalScreenSize()
+    high = high or 0
+    local auto = high >= 2160 and 1.75 or high >= 1440 and 1.5 or 1
+    return math.min(1.75, math.max(auto, UIParent:GetEffectiveScale() * high / 768))
+end
+
+-- Off too while the game's own addon runs in this one's place (it does only
+-- while this copy's game addon is disabled in the addon list): one button,
+-- one /wisp. In that addon this file is the one running, and the test is
+-- never true.
 local function On()
-    return Get("enabled")
+    local other = WispAndRuin and WispAndRuin._WispAndRuinStub
+    return Get("enabled") and not (other and other ~= EllesmereUI._WispAndRuinStub)
 end
 
 local flying = false   -- on a flight path, from its takeoff to its landing
@@ -77,20 +120,20 @@ local function Place()
     local pos = SavedPos()
     local x, y = pos.x or 0, pos.y or 0
     if pos.point == "CENTER" then
-        local PP = EllesmereUI.PP
-        x, y = PP.SnapCenterForDim(x, SIZE), PP.SnapCenterForDim(y, SIZE)
+        local PP, side = EllesmereUI.PP, Side()
+        x, y = PP.SnapCenterForDim(x, side), PP.SnapCenterForDim(y, side)
     end
     entry:ClearAllPoints()
     entry:SetPoint(pos.point, UIParent, pos.relPoint or pos.point, x, y)
 end
 
--- The button: Veilkin, with a dot while a game waits. Built the first time it
--- shows or Unlock Mode asks for it.
+-- Build the Veilkin button when shown or requested by Unlock Mode.
 local function Build()
     if not entry then
         entry = CreateFrame("Button", nil, UIParent)
         entry:Hide()
-        entry:SetSize(SIZE, SIZE)
+        local side = Side()
+        entry:SetSize(side, side)
         Place()
         local back = entry:CreateTexture(nil, "BACKGROUND")
         back:SetAllPoints()
@@ -105,16 +148,21 @@ local function Build()
         eyes:SetAllPoints()
         eyes:SetTexCoord(0, 0.25, 0.5, 0.75)
         eyes:SetVertexColor(0.961, 0.953, 0.859)
-        local green = EllesmereUI.ELLESMERE_GREEN
-        entry.dot = entry:CreateTexture(nil, "OVERLAY")
-        entry.dot:SetSize(7, 7)
-        entry.dot:SetPoint("TOPRIGHT", -3, -3)
-        entry.dot:SetColorTexture(green.r, green.g, green.b, 1)
         entry:SetScript("OnClick", Open)
         entry:SetScript("OnEnter", function(self) EllesmereUI.ShowWidgetTooltip(self, "Wisp & Ruin") end)
         entry:SetScript("OnLeave", function() EllesmereUI.HideWidgetTooltip() end)
     end
     return entry
+end
+
+-- The button at the size now chosen: placed for that side first (a CENTER
+-- place lands on the pixel grid by it), then sized. Unlock Mode hears a new
+-- size by itself and lays a button anchored to another element again.
+local function Resize()
+    if not entry then return end
+    local side = Side()
+    if not EllesmereUI._unlockActive then Place() end
+    entry:SetSize(side, side)
 end
 
 -- The button shows where the player stands in a place they ticked: on a
@@ -132,7 +180,6 @@ local function ShowEntry()
     if show then Build() end
     if not entry then return end
     entry:SetShown(show)
-    entry.dot:SetShown(Get("suspended") == true)
 end
 
 -- The first time the switch is on: the flight map hook, and the button's
@@ -146,7 +193,10 @@ local function Start()
         elementOptions = { module = GAME, page = "Wisp & Ruin", sectionName = "WISP & RUIN" },
         isHidden = function() return not On() end,
         getFrame = function() return On() and Build() or nil end,
-        getSize = function() return SIZE, SIZE end,
+        getSize = function()
+            local side = Side()
+            return side, side
+        end,
         savePos = function(_, point, relPoint, x, y)
             if not point then return end
             Cfg().pos = { point = point, relPoint = relPoint, x = x, y = y }
@@ -204,17 +254,37 @@ end)
 
 EllesmereUI._WispAndRuinStub = {
     Get = Get, Cfg = Cfg, Apply = Apply, Open = Open,
+    Size = Size,
+    -- The player's own size (the options' slider, the game's own Game Size
+    -- rows, Ctrl and the wheel over the window), or none again (nil: by the
+    -- screen), drawn at once on an open window.
+    SetSize = function(v)
+        Cfg().size = v and math.max(1, math.min(MOST, v)) or nil
+        local game = EllesmereUI._WispAndRuin
+        if game and game.Resize then game.Resize() end
+    end,
+    IconScale = IconScale,
+    -- The player's own share for the button (the options' slider), or none
+    -- again (nil: by the screen), drawn at once on a button that is built.
+    SetIconScale = function(v)
+        Cfg().iconScale = v and math.max(1, math.min(ICON_MOST, v)) or nil
+        Resize()
+    end,
     SetSuspended = function(on)
         Cfg().suspended = on or nil
-        if entry then entry.dot:SetShown(on) end
     end,
-    -- The module's reset: the settings and the button's place as new. The mark
-    -- of a waiting game stays, and the game's own saved data is never touched.
+    -- The module's reset: the settings, the button's place and its size as
+    -- new. The mark of a waiting game stays, and the game's own saved data is
+    -- never touched.
     Reset = function()
         local c = EllesmereUIDB.wispAndRuin
         if not c then return end
-        c.enabled, c.flight, c.rested, c.world, c.pos = nil, nil, nil, nil, nil
-        if entry then Place() end
+        c.enabled, c.flight, c.rested, c.world, c.pos, c.size, c.iconScale = nil, nil, nil, nil, nil, nil, nil
+        if entry then
+            local side = Side()
+            Place()
+            entry:SetSize(side, side)
+        end
         Apply()
     end,
 }

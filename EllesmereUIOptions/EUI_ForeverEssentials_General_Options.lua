@@ -182,8 +182,9 @@ _G._EUI_BuildForeverGeneralPage = function(pageName, parent, yOffset)
     --  Gathering Skill in Tooltips (EllesmereUIForeverEssentials_GatherSkill.lua;
     --  its cog: Skinning), then Auto Summon Pet | Favorites per
     --  Character, then Show Player Zones in LFG
-    --  (EllesmereUIForeverEssentials_LFGZones.lua) | Quest Item Sparkles
-    --  (EllesmereUIForeverEssentials_LootSparkles.lua), then Sync Action Bars
+    --  (EllesmereUIForeverEssentials_LFGZones.lua) | Sparkles
+    --  (EllesmereUIForeverEssentials_LootSparkles.lua; its cog: what
+    --  sparkles), then Sync Action Bars
     --  (EllesmereUIForeverEssentials_SyncActionBars.lua). Every control reads and
     --  writes its feature's own key and runs that feature's own apply.
     ---------------------------------------------------------------------------
@@ -313,7 +314,43 @@ _G._EUI_BuildForeverGeneralPage = function(pageName, parent, yOffset)
     end
 
     local LZ, LS = EllesmereUI._LFGZones, EllesmereUI._LootSparkles
-    _, h = W:DualRow(parent, y,
+    -- Turning the quest sparkle off reaches the game only after a restart.
+    local function ApplySparkles()
+        local held = LS.QuestHeld()
+        LS.Apply()
+        if held and not LS.QuestHeld() then
+            EllesmereUI:ShowInfoPopup({
+                title = EllesmereUI.L("Sparkles"),
+                content = EllesmereUI.L("Quest items may keep sparkling until you restart the game. /reload is not enough."),
+            })
+        end
+    end
+    local function SparkleKind(key, label, tooltip)
+        return { type = "toggle", label = label, tooltip = tooltip,
+            get = function() return LS.Get(key) end,
+            set = function(v)
+                LS.Cfg()[key] = v
+                ApplySparkles()
+            end }
+    end
+    -- the game borrows the soft interact CVars under the Gamepad interface style
+    local function SparkleColorKind(key, label, tooltip)
+        return { type = "togglecolor", label = label, tooltip = tooltip,
+            disabled = function() return EllesmereUI.PadGamepadUI() end,
+            disabledTooltip = "This option does not work with the Gamepad interface style.",
+            getToggle = function() return LS.KindOn(key) end,
+            setToggle = function(v)
+                LS.Cfg()[key] = v
+                LS.Apply()
+            end,
+            getColor = function() return LS.KindColor(key) end,
+            setColor = function(r, g, b)
+                LS.Cfg()[key .. "Color"] = { r = r, g = g, b = b }
+                LS.Recolor()
+            end }
+    end
+    local sparkleRow
+    sparkleRow, h = W:DualRow(parent, y,
         { type = "toggle", text = "Show Player Zones in LFG",
           tooltip = "Shows solo players' zones in the Looking For Group list.",
           getValue = function() return LZ.Get("enabled") end,
@@ -321,14 +358,40 @@ _G._EUI_BuildForeverGeneralPage = function(pageName, parent, yOffset)
               LZ.Cfg().enabled = v
               LZ.Apply()
           end },
-        { type = "toggle", text = "Quest Item Sparkles",
-          tooltip = "Makes lootable quest objects sparkle, like in retail.",
+        { type = "toggle", text = "Sparkles",
+          tooltip = "Makes quest items, herbs, ore and corpses sparkle in the world, each picked in its cog.",
           getValue = function() return LS.Get("enabled") end,
           setValue = function(v)
               LS.Cfg().enabled = v
-              LS.Apply()
+              ApplySparkles()
+              EllesmereUI:RefreshPage()  -- the cog's disabled state
           end }
     );  y = y - h
+    EllesmereUI.BuildInlineCog(sparkleRow._rightRegion, {
+        title = "Sparkles",
+        rows = {
+            SparkleKind("quest", "Quest Items", "Makes lootable quest objects sparkle, like in retail."),
+            SparkleColorKind("herbs", "Herbs",
+                "Makes the herb your Interact key would use sparkle when you know Herbalism. Turns the game's Interact key targeting on."),
+            SparkleColorKind("ore", "Ore",
+                "Makes the ore vein your Interact key would use sparkle when you know Mining. Turns the game's Interact key targeting on."),
+            SparkleColorKind("skin", "Skinnable Corpses",
+                "Makes the corpse your Interact key would use sparkle once its loot is gone and you know Skinning; grey in reach when your skill is too low. Turns the game's Interact key targeting on."),
+            SparkleColorKind("loot", "Corpses with Loot",
+                "Makes the corpse your Interact key would use sparkle while it holds loot for you. Turns the game's Interact key targeting on."),
+            { type = "toggle", label = "Longer Interact Reach",
+              tooltip = "Sparkles show from up to 60 yards away. Your Interact key also targets anything that far, and object nameplates show that far while you move.",
+              disabled = function() return EllesmereUI.PadGamepadUI() end,
+              disabledTooltip = "This option does not work with the Gamepad interface style.",
+              get = function() return LS.Get("reach") end,
+              set = function(v)
+                  LS.Cfg().reach = v
+                  LS.Apply()
+              end },
+        },
+        disabled = function() return not LS.Get("enabled") end,
+        disabledTooltip = "Sparkles",
+    })
 
     local SAB = EllesmereUI._SyncActionBars
     local syncRow
@@ -439,7 +502,9 @@ _G._EUI_BuildForeverGeneralPage = function(pageName, parent, yOffset)
     --  then Show Map Markers with its sets in the cog:
     --  EllesmereUIForeverEssentials_MapTravel.lua | Show Fishing Skill:
     --  EllesmereUIForeverEssentials_ZoneLevels.lua, then Show Waypoints in the
-    --  World alone: EllesmereUIForeverEssentials_InGameNavigation.lua)
+    --  World: EllesmereUIForeverEssentials_InGameNavigation.lua | Show Current
+    --  Biome with its look in the cog: EllesmereUIForeverEssentials_Biome.lua,
+    --  then Biome Gear Button alone: EllesmereUIForeverEssentials_BiomeGear.lua)
     ---------------------------------------------------------------------------
     local MR = EllesmereUI._MapReveal
     local ZL = EllesmereUI._ZoneLevels
@@ -525,11 +590,61 @@ _G._EUI_BuildForeverGeneralPage = function(pageName, parent, yOffset)
     -- Show Waypoints in the World. Runtime in
     -- EllesmereUIForeverEssentials_InGameNavigation.lua.
     local NG = EllesmereUI._InGameNavigation
-    _, h = W:DualRow(parent, y,
+    -- | Show Current Biome. Runtime in EllesmereUIForeverEssentials_Biome.lua.
+    local BI = EllesmereUI._Biome
+    local biomeRow
+    biomeRow, h = W:DualRow(parent, y,
         { type = "toggle", text = "Show Waypoints in the World",
           tooltip = "Marks your tracked quest or map pin in the world.",
           getValue = function() return NG.Get("enabled") end,
           setValue = function(v) NG.Set(v) end },
+        { type = "toggle", text = "Show Current Biome",
+          tooltip = "Names the biomes you are in under the minimap.",
+          getValue = function() return BI.Get("enabled") end,
+          setValue = function(v)
+              BI.Cfg().enabled = v
+              BI.Apply()
+              EllesmereUI:RefreshPage()  -- the cog's disabled state
+          end }
+    );  y = y - h
+    do
+        local function Slider(label, key, min, max)
+            return { type = "slider", label = label, min = min, max = max, step = 1,
+                get = function() return BI.Get(key) end,
+                set = function(v)
+                    BI.Cfg()[key] = v
+                    BI.Apply()
+                end }
+        end
+        EllesmereUI.BuildInlineCog(biomeRow._rightRegion, {
+            title = "Current Biome Settings",
+            rows = {
+                { type = "toggle", label = "Color by Biome",
+                  get = function() return BI.Get("colored") end,
+                  set = function(v)
+                      BI.Cfg().colored = v
+                      BI.Apply()
+                  end },
+                Slider("Text Size", "size", 8, 20),
+                Slider("X Offset", "offsetX", -200, 200),
+                Slider("Y Offset", "offsetY", -300, 300),
+            },
+            disabled = function() return not BI.Get("enabled") end,
+            disabledTooltip = "Show Current Biome",
+        })
+    end
+
+    -- Biome Gear Button. Runtime in EllesmereUIForeverEssentials_BiomeGear.lua.
+    local BG = EllesmereUI._BiomeGear
+    _, h = W:DualRow(parent, y,
+        { type = "toggle", text = "Biome Gear Button",
+          tooltip = "A minimap button listing your biome gear and its bonuses.",
+          getValue = function() return BG.Get("enabled") end,
+          -- The Minimap module keeps it on its button row unless grouped there (its SUITE_UNGROUPED).
+          setValue = function(v)
+              BG.Cfg().enabled = v
+              BG.Apply()
+          end },
         BLANK()
     );  y = y - h
 

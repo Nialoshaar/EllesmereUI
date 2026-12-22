@@ -45,6 +45,30 @@ function ns.RF_TierSizeScale(w, h, baseW, baseH)
     return math.max(math.min(scale, 1.5), 0.7)
 end
 
+-- Custom Icon Scale's two percentages (unset 100) as scales, held between 0.4
+-- and 2.0. The raid sizes (below) and the party frames
+-- (ns._UpdatePartyIndicatorScale) both take it.
+function ns.RF_CustomIconScales(bmPct, indPct)
+    return Clamp((tonumber(bmPct) or 100) / 100, 0.4, 2.0),
+        Clamp((tonumber(indPct) or 100) / 100, 0.4, 2.0)
+end
+
+-- Resolve (bmScale, indicatorScale) for a raid size tier override `ov`
+-- (nil = base 20-man tier). Shared by live ReloadFrames and the raid preview.
+function ns.RF_ResolveTierScales(s, ov)
+    if ov and ov.customIconScale then
+        return ns.RF_CustomIconScales(ov.bmScale, ov.indicatorScale)
+    end
+    local sizeScale = 1
+    if ov then
+        local baseW = s.frameWidth or 72
+        local baseH = s.frameHeight or 46
+        sizeScale = ns.RF_TierSizeScale(ov.width or baseW, ov.height or baseH, baseW, baseH)
+    end
+    return (s.autoResizeTrackedBuffs ~= false) and sizeScale or 1,
+        s.autoResizeIndicators and sizeScale or 1
+end
+
 -- skipButtons (login window only): run the layout/tier/proxy machinery but
 -- skip the per-button restyle loop -- the insecure styling bodies run in the
 -- deferred login pass, which then calls this again in full.
@@ -75,19 +99,9 @@ local function ReloadFrames(skipButtons)
     local bw = PixelSnap(ns._activeSizeW or s.frameWidth or 72)
     local bh = PixelSnap(ns._activeSizeH or s.frameHeight or 46)
 
-    -- Auto-resize indicators: scale factor based on active tier vs base 20-man
-    -- Read base dimensions from raw db.profile (not proxy, which returns active tier)
-    local sizeScale = 1
-    if ns._activeSizeW and ns._activeSizeH then
-        sizeScale = ns.RF_TierSizeScale(ns._activeSizeW, ns._activeSizeH,
-            db.profile.frameWidth or 72, db.profile.frameHeight or 46)
-    end
-    -- Auto Resize Icons (two independent checkboxes): Tracked Buffs gates the
-    -- Buff Manager scale; Indicators & Auras gates indicator/aura/text sizes.
-    -- Tracked Buffs defaults on (nil treated as on) to preserve the prior
-    -- hardcoded always-on behavior.
-    ns._bmScale = (db.profile.autoResizeTrackedBuffs ~= false) and sizeScale or 1
-    ns._indicatorScale = db.profile.autoResizeIndicators and sizeScale or 1
+    -- Auto-resize or per-tier custom icon scale for active raid tier vs base 20-man.
+    -- Read base dimensions from raw db.profile (not proxy, which returns active tier).
+    ns._bmScale, ns._indicatorScale = ns.RF_ResolveTierScales(db.profile, ns._activeTierOverride)
     if ns._RefreshProxyModes then ns._RefreshProxyModes() end
 
     -- Mode flips (Merge Groups toggle, profile swaps) can need a header set
@@ -566,9 +580,10 @@ end
 -- growth origin for every size tier and the previews. Also returns the base footprint's
 -- width/height so corner math never recomputes it (extra return values -- existing
 -- two-value callers are unaffected). Returns nil when no position has been saved yet.
-ns._RFBaseTopLeft = function()
-    local s = db.profile
-    local pos = s.unlockPos
+-- pos / settings: a stored position and settings to read instead of the live ones.
+ns._RFBaseTopLeft = function(pos, settings)
+    local s = settings or db.profile
+    pos = pos or s.unlockPos
     if not pos then return nil end
     local cs = ns.RF_CellSpacing(s)
     local gs = ns.RF_GroupSpacing(s)
@@ -696,8 +711,8 @@ end
 -- exactly where live frames land. Base footprint / zero offsets: every corner term
 -- cancels, plain base top-left -- profiles without raidSizeOverrides unaffected. Returns
 -- nil with no saved unlock position.
-ns._RFTierTopLeft = function(tw, th, unitGrowth, groupGrowth, ox, oy, centered)
-    local bl, bt, bw, bh = ns._RFBaseTopLeft()
+ns._RFTierTopLeft = function(tw, th, unitGrowth, groupGrowth, ox, oy, centered, pos, settings)
+    local bl, bt, bw, bh = ns._RFBaseTopLeft(pos, settings)
     if not bl then return nil end
     local kx, ky = ns._RFCornerTerms(tw, th, bw, bh, unitGrowth, groupGrowth, centered)
     return bl + (ox or 0) + kx, bt + (oy or 0) + ky
@@ -707,9 +722,10 @@ end
 -- 10 falls back to the 15; above 20 the largest added size whose switch point
 -- is reached). The single copy -- _GetRaidSizeFrameDimensions, ReloadFrames
 -- and _ApplyTierOffset all route through here. Returns tier, override; the
--- override is nil for the base 20 tier or when none applies.
-ns._RFResolveTierOverride = function(numMembers)
-    local overrides = db.profile.raidSizeOverrides
+-- override is nil for the base 20 tier or when none applies. settings: a settings
+-- table to read instead of the live profile (the preview's effective view).
+ns._RFResolveTierOverride = function(numMembers, settings)
+    local overrides = (settings or db.profile).raidSizeOverrides
     if not overrides or not numMembers or numMembers <= 0 then return 20, nil end
     -- User-tunable switch boundaries (per-tier cog sliders): the LOWER tiers
     -- store the highest count they COVER (sizeCap), the UPPER tiers the

@@ -22,6 +22,26 @@ local HEIGHT_MIN, HEIGHT_MAX = 100, 1200
 -- Its Unlock Mode element: the key Blizzard's tracker has when this one is off.
 local UNLOCK_KEY = "EQT_Tracker"
 
+-- Retail, following Blizzard's tracker (a preset) or never moved: the list keeps its left
+-- edge on that tracker's, so it is no wider than the room to the screen's right edge.
+function EQT.ListWidth()
+    local w = Cfg("customWidth") or DEF_WIDTH
+    if EllesmereUI.IS_FOREVER == true then return w end
+    local left = EQT.BlizzardPanel()
+    if not left then return w end
+    left = math.floor(left + 0.5)
+    local placed = Cfg("customDock") == true or EllesmereUI.IsUnlockAnchored(UNLOCK_KEY)
+    if placed and not EQT.Following() then
+        -- Placed on that tracker while Edit Mode's column holds it (a new layout): it
+        -- cannot dock there before a reload, so the list keeps that left edge too.
+        local p, otf = Cfg("customPos"), _G.ObjectiveTrackerFrame
+        local onIt = p and p.x and p.point and p.point:sub(-4) == "LEFT" and (p.relPoint or p.point):sub(-4) == "LEFT"
+            and math.abs(p.x - left) < 1
+        if not (onIt and otf.IsInDefaultPosition and otf:IsInDefaultPosition()) then return w end
+    end
+    return math.min(w, math.max(WIDTH_MIN, math.floor(UIParent:GetWidth() - left)))
+end
+
 -- Defaults, merged into the module's table before its DB is made at login.
 -- Whether this tracker is used at all has no default here: the loader's
 -- ns.CustomTrackerWanted decides it from the profile's style and pick.
@@ -55,11 +75,13 @@ end
 
 local PAD      = 8
 local HEADER_H = 24
--- The list's top, 5 above the header's bottom (owner 2026-11-27: the gap
+-- The rows' top, 5 above the header's bottom (owner 2026-11-27: the gap
 -- under the header was 5 too much, grouped by zone or not). A list folded
 -- shut leaves the whole header.
 local LIST_TOP = HEADER_H - 5
-local BAR_W    = 3    -- scrollbar track width
+-- Scrollbar track width; the track starts at the list's clip (the header's
+-- bottom) and stops HEADER_H - LIST_TOP short of the list's bottom.
+local BAR_W    = 3
 local BAR_GAP  = 6    -- space kept for the track right of the text
 local OBJ_IND  = 10   -- objective indent
 local FOCUS_GAP = 6   -- focus button to title
@@ -338,6 +360,7 @@ local function AcquireLine(kind, id, text, x, y, width, key)
     end
     if l.bar then l.bar:Hide() end
     if l.badge then l.badge:Hide() end
+    if l.badgeDisc then l.badgeDisc:Hide(); l.badgeDragon:Hide(); l.badgeClock:Hide() end
     -- Only a changed row is measured or moved.
     local wrap = Cfg(kind == "obj" and "customWrapObjectives" or "customWrapTitles") ~= false
     if l.lastText ~= text or l.lastWidth ~= width or l.lastWrap ~= wrap or l.lastNameW ~= nameW then
@@ -535,10 +558,11 @@ local function UpdateThumb()
     track:SetShown(BarVisible())
     local cur = math.min(scroll:GetVerticalScroll(), range)
     scroll:SetVerticalScroll(cur)
-    local thumbH = math.max(20, viewH * viewH / contentH)
+    local barH = math.max(viewH - (HEADER_H - LIST_TOP), 0)
+    local thumbH = math.min(barH, math.max(20, barH * viewH / contentH))
     thumb:SetHeight(thumbH)
     thumb:ClearAllPoints()
-    thumb:SetPoint("TOP", track, "TOP", 0, -(viewH - thumbH) * cur / range)
+    thumb:SetPoint("TOP", track, "TOP", 0, -(barH - thumbH) * cur / range)
 end
 
 local function ScrollTo(v)
@@ -1415,7 +1439,9 @@ end
 -- Blizzard lays its tracker out a frame after the event (dirtiable): after each
 -- layout, a listed quest whose button came or went renders the list again.
 EDGE.drawn = {}  -- questID -> whether Blizzard's button was found at the last render
-function EDGE.Begin() wipe(EDGE.drawn) end
+-- The focused quest, read once per render by the first world quest pin.
+EDGE.super, EDGE.superRead = nil, false
+function EDGE.Begin() wipe(EDGE.drawn); EDGE.superRead = false end
 
 function EDGE.Check()
     EDGE.gen = EDGE.gen + 1
@@ -1487,7 +1513,20 @@ function EDGE.Type(questID, complete)
     return complete and art[2] or art[1], art[3], art[4], key
 end
 
--- A world quest's badge in the title's left icon column (none without one).
+-- Blizzard's low-time clock on a world quest pin (info: its tag info): true
+-- when due, else the seconds until it is (nil: never).
+function EDGE.ClockDue(questID, info)
+    if not (info and info.displayExpiration) then return end
+    local left = C_TaskQuest.GetQuestTimeLeftSeconds(questID)
+    if not left or left <= 0 then return end
+    local short = C_QuestInfoSystem.GetQuestHasShortExpirationWarning(questID)
+    local wait = left - 60 * (short and WORLD_QUESTS_TIME_CRITICAL_MINUTES or WORLD_QUESTS_TIME_LOW_MINUTES)
+    if wait <= 0 then return true end
+    return wait
+end
+
+-- A world quest's badge in the title's left icon column (none without one);
+-- returns the seconds until its clock shows, if it will.
 function EDGE.Badge(l, kind, questID, x)
     if kind ~= "wq" or x <= 0 then return end
     local info = C_QuestLog.GetQuestTagInfo(questID)
@@ -1495,20 +1534,56 @@ function EDGE.Badge(l, kind, questID, x)
     local atlas, w, h = QuestUtil.GetWorldQuestAtlasInfo(questID, info, false)
     if not atlas then return end
     local b = l.badge
-    if not b then b = l:CreateTexture(nil, "ARTWORK"); l.badge = b end
-    -- Centred where a quest's focus button is, scaled to fit its art's box;
-    -- painted again only when the art or the title size changed.
+    if not b then b = l:CreateTexture(nil, "ARTWORK", nil, 1); l.badge = b end
+    -- Blizzard and Map Style draw Blizzard's whole world quest pin: the
+    -- quest disc, the icon, the dragon frame of an elite and the low-time clock.
+    local style = Cfg("customQuestIcons")
+    local pin = style == "blizzard" or style == "map"
+    local focused = false
+    if pin then
+        if not EDGE.superRead then EDGE.super, EDGE.superRead = C_SuperTrack.GetSuperTrackedQuestID(), true end
+        focused = questID == EDGE.super
+    end
+    local elite = pin and info.isElite or false
+    -- Centred where a quest's focus button is; painted again only on a change.
     local font = Cfg("titleFontSize") or 12
-    if b.lastAtlas ~= atlas or b.lastFont ~= font then
-        b.lastAtlas, b.lastFont = atlas, font
-        local box = (font + 6) * 1.3
-        local scale = box / math.max(w or box, h or box, 1)
+    if b.lastAtlas ~= atlas or b.lastFont ~= font or b.lastPin ~= pin or b.lastFocused ~= focused
+        or b.lastElite ~= elite then
+        b.lastAtlas, b.lastFont, b.lastPin, b.lastFocused, b.lastElite = atlas, font, pin, focused, elite
+        local size = font + 6
         b:SetAtlas(atlas)
-        b:SetSize((w or box) * scale, (h or box) * scale)
         b:ClearAllPoints()
-        b:SetPoint("CENTER", l, "TOPLEFT", -FOCUS_GAP - (font + 6) / 2, -font / 2)
+        b:SetPoint("CENTER", l, "TOPLEFT", -FOCUS_GAP - size / 2, -font / 2)
+        if pin then
+            if not l.badgeDisc then
+                l.badgeDisc = l:CreateTexture(nil, "ARTWORK")
+                l.badgeDisc:SetPoint("CENTER", b)
+                l.badgeDragon = l:CreateTexture(nil, "BORDER")
+                l.badgeDragon:SetPoint("CENTER", b)
+                l.badgeClock = l:CreateTexture(nil, "OVERLAY")
+                l.badgeClock:SetAtlas("worldquest-icon-clock")
+            end
+            -- Blizzard's clock: 22 px, 9 px right of and below the pin's centre.
+            l.badgeClock:SetSize(22 * size / 20, 22 * size / 20)
+            l.badgeClock:ClearAllPoints()
+            l.badgeClock:SetPoint("CENTER", b, "CENTER", 9 * size / 20, -9 * size / 20)
+            -- The icon at Blizzard's size for it in its 20 px pin.
+            b:SetSize((w or 20) * size / 20, (h or 20) * size / 20)
+            ART.Atlas(l.badgeDisc, focused and "UI-QuestPoi-QuestNumber-SuperTracked" or "UI-QuestPoi-QuestNumber", size)
+            if elite then ART.Atlas(l.badgeDragon, "worldquest-questmarker-dragon", size) end
+        else
+            local box = size * 1.3
+            local scale = box / math.max(w or box, h or box, 1)
+            b:SetSize((w or box) * scale, (h or box) * scale)
+        end
     end
     b:Show()
+    if not l.badgeDisc then return end
+    l.badgeDisc:SetShown(pin)
+    l.badgeDragon:SetShown(elite)
+    local due = pin and EDGE.ClockDue(questID, info)
+    l.badgeClock:SetShown(due == true)
+    if due ~= true then return due or nil end
 end
 
 -- Shows each wanted button whose title row is fully in view.
@@ -1842,7 +1917,7 @@ do
         local x = frame.hdrX
         if EllesmereUI._unlockActive then return maxH end
         -- Less what retail's kept frames take from the area (keptPush).
-        return math.min(body > 0 and LIST_TOP + x + body or HEADER_H + x, math.max(maxH - frame.keptPush, HEIGHT_MIN))
+        return math.min(HEADER_H + x + (body > 0 and frame.listGap or 0) + body, math.max(maxH - frame.keptPush, HEIGHT_MIN))
     end
 
     -- The end of a fold shut: the render lays out the folded quest.
@@ -1908,7 +1983,7 @@ local function Render()
     end
     local filterEmptied = BuildList()
     local collapsed = CharDB().ctCollapsed
-    local width = (Cfg("customWidth") or DEF_WIDTH) - PAD * 2 - BAR_GAP
+    local width = frame:GetWidth() - PAD * 2 - BAR_GAP
     child:SetWidth(width)
     EQT.HeaderDockBegin()
     used = 0
@@ -1933,12 +2008,9 @@ local function Render()
         -- 0.5x past it is kept clear (the hover glow reaches 0.3x). A quest on the first
         -- row starts that far down, under None too (owner 2026-11-29: the first zone
         -- or quest must not move when the icons are turned off).
-        local focusRise = math.ceil((focusSize - titleSize) / 2 + focusSize * 0.5)
-        -- Below Header's line sits on the header's last row, under the list's
-        -- top: the first row starts below it.
-        if focusRise < HEADER_H - LIST_TOP and Cfg("topLinePos") == "below" and Cfg("showTopLine") ~= false then
-            focusRise = HEADER_H - LIST_TOP
-        end
+        -- The list clips at the header's bottom (listGap under Below Header's line), HEADER_H -
+        -- LIST_TOP + listGap below the rows' top: the first row stays put, text scrolls out under it.
+        local focusRise = math.max(math.ceil((focusSize - titleSize) / 2 + focusSize * 0.5) - (HEADER_H - LIST_TOP) - frame.listGap, 0)
         local objX = math.max(OBJ_IND, titleX)
         local collapseDone = Cfg("customCollapseCompleted")
         local doneOpen = CharDB().ctDoneOpen
@@ -2041,7 +2113,7 @@ local function Render()
     contentH = y
     child:SetHeight(math.max(y, 1))
     local h = EQT.CustomListHeight(y)
-    viewH = math.max(h - LIST_TOP - frame.hdrX - PAD, 0)
+    viewH = math.max(h - HEADER_H - frame.hdrX - frame.listGap - PAD, 0)
     -- A quest opened by the player glides its objectives in (objective folds
     -- above), and a fold glides the height there (folds above).
     if EQT.objFold.ask then EQT.ObjFoldOpen() end
@@ -2578,11 +2650,11 @@ local function ApplyBackground()
     -- Header Line: along the top edge, or with Below Header (topLinePos
     -- "below", this tracker only) on the header's last pixel row, under its
     -- Quests text, inside the frame even while the list is folded shut. The
-    -- list starts above that row, so Render keeps its first row below the
-    -- line while it shows. With the line shown there the header is 4 taller
+    -- list clips frame.listGap (2) under that row, so scrolled text never
+    -- meets the line. With the line shown there the header is 4 taller
     -- (frame.hdrX; owner 2026-11-29: it looked cramped over its line), its
-    -- text and sign centred in it, the line on its new last row and the list
-    -- 4 lower; the heights follow in the render it queues.
+    -- text and sign centred in it, the line on its new last row, the rows 4
+    -- lower and the clip 6; the heights follow in the render it queues.
     local below = c.topLinePos == "below"
     local extra = (below and c.showTopLine ~= false) and 4 or 0
     if frame.topLineBelow ~= below or frame.hdrX ~= extra then
@@ -2597,8 +2669,10 @@ local function ApplyBackground()
         frame.topLine:SetPoint("TOPRIGHT", on, "TOPRIGHT", 0, ly)
         if frame.hdrX ~= extra then
             frame.hdrX = extra
+            -- 2 clear under Below Header's line: scrolled text met it after pixel rounding.
+            frame.listGap = extra > 0 and 2 or 0
             header:SetHeight(HEADER_H + extra)
-            scroll:SetPoint("TOPLEFT", PAD, -(LIST_TOP + extra))
+            scroll:SetPoint("TOPLEFT", PAD, -(HEADER_H + extra + frame.listGap))
             Queue()
         end
     end
@@ -2784,7 +2858,7 @@ local function ApplySpot()
             evt:UnregisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
         end
     end
-    frame:SetWidth(Cfg("customWidth") or DEF_WIDTH)
+    frame:SetWidth(EQT.ListWidth())
     if EllesmereUI._unlockActive then
         frame:SetHeight(EQT.FollowMaxH() or Cfg("customMaxHeight") or DEF_HEIGHT)
     else
@@ -2822,6 +2896,7 @@ local function BuildFrame()
     frame:SetWidth(Cfg("customWidth") or DEF_WIDTH)
     frame:SetHeight(HEADER_H)
     frame.hdrX = 0   -- what the header has over HEADER_H (ApplyBackground)
+    frame.listGap = 0  -- space between the header and the list's clip (ApplyBackground)
     frame.keptPush = 0  -- what retail's kept Blizzard frames take from the list's area (Place)
     -- Always on screen (owner 2026-11-29): the saved forceOnScreen is Blizzard's
     -- tracker's alone.
@@ -2883,7 +2958,7 @@ local function BuildFrame()
     header:SetScript("OnLeave", UpdateHover)
 
     scroll = CreateFrame("ScrollFrame", nil, frame)
-    scroll:SetPoint("TOPLEFT", PAD, -LIST_TOP)
+    scroll:SetPoint("TOPLEFT", PAD, -HEADER_H)
     scroll:SetPoint("BOTTOMRIGHT", -PAD, PAD)
     scroll:SetClipsChildren(true)
     scroll:EnableMouseWheel(true)
@@ -2897,7 +2972,7 @@ local function BuildFrame()
     track = CreateFrame("Frame", nil, frame)
     track:SetWidth(BAR_W)
     track:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", 0, 0)
-    track:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", 0, 0)
+    track:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", 0, HEADER_H - LIST_TOP)
     track.bg = track:CreateTexture(nil, "BACKGROUND")
     track.bg:SetAllPoints()
     track.bg:SetColorTexture(1, 1, 1, 0.05)
@@ -2913,7 +2988,7 @@ local function BuildFrame()
     local function OnDrag(self)
         local _, cy = GetCursorPosition()
         local dy = (self.startY - cy) / self:GetEffectiveScale()
-        local free = viewH - self:GetHeight()
+        local free = viewH - (HEADER_H - LIST_TOP) - self:GetHeight()
         if free > 0 then ScrollTo(self.startScroll + dy * MaxScroll() / free) end
     end
     thumb:SetScript("OnMouseDown", function(self)
@@ -3131,15 +3206,15 @@ EQT.CustomRows = {
         return l, y + h + 2, used
     end,
     -- A task's title row with its quest item button beside it (Quest Item
-    -- Buttons, a task in the quest log with an item): the row, the next y,
-    -- its index, the room the button takes and its bottom (0, 0 with none).
+    -- Buttons, a task in the quest log with an item): the row, the next y, its
+    -- index, the button's room and bottom (0, 0 with none), and EDGE.Badge's wait.
     TaskTitle = function(kind, id, text, x, y, width)
         local size, edge, room = (Cfg("titleFontSize") or 12) + 12, nil, 0
         if id > 0 then edge, room = EDGE.Want(id, C_QuestLog.IsComplete(id) == true, size) end
         local l, h = AcquireLine(kind, id, text, x, y, math.max(TITLE_MIN_W, width - x - (edge and room + hookW or 0)))
         EDGE.SetLine(edge, l)
-        if id > 0 then EDGE.Badge(l, kind, id, x) end
-        return l, y + h + 2, used, room, edge and y + size or 0
+        local wait = id > 0 and EDGE.Badge(l, kind, id, x) or nil
+        return l, y + h + 2, used, room, edge and y + size or 0, wait
     end,
     -- A bar under a row (a task's progress, a timed step's time left), filled
     -- from 0 to 1 in the given color: the next y.
@@ -3238,15 +3313,17 @@ function EQT.InitCustom()
         isHidden = function() return not Cfg("enabled") or EQT.Following() end,
         -- One spot for every spec, like Blizzard's tracker under this key.
         noSpecLayout = true,
-        -- Width, and the height the tracker may grow to: in Unlock Mode the
-        -- frame fills that whole area (Render), so the mover outlines it.
+        -- The list's width (EQT.ListWidth: the Width, capped while the list
+        -- keeps Blizzard's tracker's left edge), and the height the tracker may
+        -- grow to: in Unlock Mode the frame fills that whole area (Render), so
+        -- the mover outlines it.
         getSize  = function()
-            return Cfg("customWidth") or DEF_WIDTH, Cfg("customMaxHeight") or DEF_HEIGHT
+            return EQT.ListWidth(), Cfg("customMaxHeight") or DEF_HEIGHT
         end,
         -- Unlock Mode also calls these with no size, to lay the element out again.
         setWidth = function(_, w)
             if w then EQT.Set("customWidth", Clamp(math.floor(w + 0.5), WIDTH_MIN, WIDTH_MAX)) end
-            frame:SetWidth(Cfg("customWidth") or DEF_WIDTH)
+            frame:SetWidth(EQT.ListWidth())
             Queue()
         end,
         setHeight = function(_, h)
