@@ -166,6 +166,17 @@ initFrame:SetScript("OnEvent", function(self)
         return "Interface\\Icons\\INV_Misc_Bag_08"
     end
 
+    -- Paint a pooled list row's icon. Not ns.SetIconTexture, which sizes the
+    -- texture to the atlas: a row's icon keeps the size it was built at.
+    local function SetRowIcon(tex, icon)
+        if type(icon) == "table" and icon.atlas then
+            tex:SetAtlas(icon.atlas)
+        else
+            tex:SetTexture(icon)
+        end
+        ns.ApplyIconCrop(tex, icon)
+    end
+
     ---------------------------------------------------------------------------
     --  Inline keybind button
     --
@@ -745,12 +756,21 @@ initFrame:SetScript("OnEvent", function(self)
         EllesmereUI.HideWidgetTooltip()
     end
 
+    -- Entry edits (add, replace, remove, move) leave an undo barrier, and only
+    -- when the menu changed. No diff step: ns.EnsurePalette puts a new slots
+    -- array in place on every call, so undo would find the step's own array gone.
+    -- Call before the write, hand the result to EllesmereUI._UndoInputEnd after it.
+    local function BeginEntryEdit()
+        return EllesmereUI._UndoInputBegin(nil, previewBlock, nil, nil, nil, nil, PaletteRead)
+    end
+
     -- Place whatever is on the cursor. An empty cursor is not an error: a bare
     -- left-click on a slot should do nothing at all, cursor untouched.
     local function PreviewPlace(widget)
         local palette = Palette(editPalette)
         local slot = palette and ns.SlotFromCursor()
         if not slot then return end
+        local u = BeginEntryEdit()
         if widget.isPlaceholder then
             if not ns.AddSlot(palette, slot) then return end
         else
@@ -758,6 +778,7 @@ initFrame:SetScript("OnEvent", function(self)
             slot.isDefault = palette.slots[widget.index].isDefault
             palette.slots[widget.index] = slot
         end
+        EllesmereUI._UndoInputEnd(u)
         ClearCursor()
         Refresh()
     end
@@ -1092,10 +1113,9 @@ initFrame:SetScript("OnEvent", function(self)
             for i = first, first + (count or 0) - 1 do
                 local name, icon = GetMacroInfo(i)
                 if name and EllesmereUI.MacroUsableHere(i) then
-                    -- Stored by name, matching SlotFromCursor: the index moves
-                    -- when the macro list is reordered, the name does not.
-                    out[#out + 1] = { icon = icon, name = name,
-                        slot = { kind = "macro", name = name } }
+                    -- Never the index, which moves when the macro list is
+                    -- reordered (see ns.MacroSlot).
+                    out[#out + 1] = { icon = icon, name = name, slot = ns.MacroSlot(i) }
                 end
             end
         end
@@ -1403,6 +1423,7 @@ initFrame:SetScript("OnEvent", function(self)
         -- into both of them.
         local slot = {}
         for k, v in pairs(entry.slot) do slot[k] = v end
+        local u = BeginEntryEdit()
         if pickerReplaceIndex then
             -- Opened by a right-click on an existing entry: the pick replaces
             -- that slot, the same direct write dropping an action on it
@@ -1419,6 +1440,7 @@ initFrame:SetScript("OnEvent", function(self)
             -- fall through into a Refresh that has nothing to show.
             return false
         end
+        EllesmereUI._UndoInputEnd(u)
         HidePicker()
         Refresh()
         return true
@@ -1747,6 +1769,7 @@ initFrame:SetScript("OnEvent", function(self)
                 for k, v in pairs(old) do slot[k] = v end
                 local label = strtrim(nameBox:GetText() or "")
                 slot.name = label ~= "" and label or nil
+                slot.ownName = slot.name and true or nil   -- kept by MigrateNames
                 slot.icon = custom.icon
                 AssignEntry({ slot = slot })
                 return
@@ -1904,8 +1927,10 @@ initFrame:SetScript("OnEvent", function(self)
                 -- guard mirrors AssignEntry's: a slot already gone leaves
                 -- nothing to remove and the menu stays up.
                 local palette = Palette(editPalette)
+                local u = BeginEntryEdit()
                 if palette and pickerReplaceIndex
                    and ns.RemoveSlot(palette, pickerReplaceIndex) then
+                    EllesmereUI._UndoInputEnd(u)
                     HidePicker()
                     Refresh()
                 end
@@ -1980,10 +2005,9 @@ initFrame:SetScript("OnEvent", function(self)
                or (entry.keywords and entry.keywords:find(filter, 1, true)) then
                 n = n + 1
                 local r = menu:GetRow(n)
-                r.icon:SetTexture(entry.icon or QUESTION_MARK)
                 -- Rows are pooled across categories, and the marker textures
                 -- take the full rect where action icons take the crop.
-                if ns.ApplyIconCrop then ns.ApplyIconCrop(r.icon, entry.icon) end
+                SetRowIcon(r.icon, entry.icon or QUESTION_MARK)
                 r.icon:Show()
                 r.label:ClearAllPoints()
                 r.label:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
@@ -2429,6 +2453,18 @@ initFrame:SetScript("OnEvent", function(self)
     --  empty, or seeded from one of the presets above.
     ---------------------------------------------------------------------------
 
+    -- A menu added or deleted is no undo step (a delete also moves key
+    -- bindings), so undo stops here. Combat may have closed the panel under the
+    -- delete prompt: undo keeps no barrier while it is closed, so the history
+    -- goes instead.
+    local function StopUndoHere()
+        if _G.EllesmereUIFrame:IsShown() then
+            EllesmereUI._UndoBarrier(previewBlock)
+        else
+            EllesmereUI._UndoWipe()
+        end
+    end
+
     -- slots comes in already built (the chooser built it to decide whether to
     -- offer the preset at all), and each table in it is fresh from the
     -- builder, so nothing here needs copying.
@@ -2453,6 +2489,7 @@ initFrame:SetScript("OnEvent", function(self)
         end
         editPalette = count + 1
         HidePicker()
+        StopUndoHere()
         RebuildPage()
     end
 
@@ -2462,11 +2499,7 @@ initFrame:SetScript("OnEvent", function(self)
     local function MenuRow(menu, i, icon, label, onClick)
         local r = menu:GetRow(i)
         if icon then
-            if type(icon) == "table" and icon.atlas then
-                r.icon:SetAtlas(icon.atlas)
-            else
-                r.icon:SetTexture(icon)
-            end
+            SetRowIcon(r.icon, icon)
             r.icon:Show()
             r.label:ClearAllPoints()
             r.label:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
@@ -2538,6 +2571,24 @@ initFrame:SetScript("OnEvent", function(self)
         menu:Show()
     end
 
+    -- Default Action names an entry by its position's key, which is the position
+    -- itself until a delete below takes a nested entry out. The keys behind it
+    -- then move up with their entries, so an older undo step still names the
+    -- same entry; a removed key is never handed out again.
+    local posKeys, lastPosKey = setmetatable({}, { __mode = "k" }), MAX_SLOTS
+    local function PosKey(palette, i)
+        local keys = posKeys[palette]
+        return keys and keys[i] or i
+    end
+    local function RemovePosKey(palette, i)
+        local keys = {}
+        for n = 1, MAX_SLOTS do keys[n] = PosKey(palette, n) end
+        table.remove(keys, i)
+        lastPosKey = lastPosKey + 1
+        keys[MAX_SLOTS] = lastPosKey
+        posKeys[palette] = keys
+    end
+
     -- Deletion really removes the palette rather than hiding it the way the
     -- slider's decrease did: the palettes above it close ranks, and everything
     -- that pointed at them follows -- nested entries repoint to the shifted
@@ -2587,6 +2638,7 @@ initFrame:SetScript("OnEvent", function(self)
                     local target = tonumber(s.palette)
                     if target == index then
                         table.remove(palette.slots, j)
+                        RemovePosKey(palette, j)
                     elseif target and target > index then
                         s.palette = target - 1
                     end
@@ -2625,7 +2677,20 @@ initFrame:SetScript("OnEvent", function(self)
         -- palette took its number.
         if editPalette > index then editPalette = editPalette - 1 end
         if editPalette > count - 1 then editPalette = count - 1 end
+        StopUndoHere()
         RebuildPage()
+    end
+
+    -- Is Quickdraw on in a profile other than this one? WoW holds one set of keys
+    -- per menu number for all of them, so the shift above reaches their menus.
+    local function OtherProfileUsesMenus()
+        local current = DB()
+        local _, profiles = EllesmereUI.GetProfileList()
+        for _, prof in pairs(profiles) do
+            local store = prof.addons and prof.addons.EllesmereUIQuickdraw
+            if store and store ~= current and store.enabled then return true end
+        end
+        return false
     end
 
     ---------------------------------------------------------------------------
@@ -2784,7 +2849,7 @@ initFrame:SetScript("OnEvent", function(self)
             itm:SetPoint("TOPLEFT", m, "TOPLEFT", 1, -mH)
             itm:SetPoint("TOPRIGHT", m, "TOPRIGHT", -1, -mH)
             local pal = Palette(i)
-            itm._ico:SetTexture(PaletteListIcon(pal))
+            SetRowIcon(itm._ico, PaletteListIcon(pal))
             itm._lbl:SetText((pal and pal.name) or AutoName(i))
             itm._isSel = (i == editPalette)
             itm._hl:SetAlpha(itm._isSel and 0.04 or 0)
@@ -2815,14 +2880,22 @@ initFrame:SetScript("OnEvent", function(self)
                 mmMenu:Hide()
                 local pal2 = Palette(idx)
                 local nm = (pal2 and pal2.name) or AutoName(idx)
+                local message = EllesmereUI.Lf("Delete %1$s and its contents? Entries "
+                    .. "in other action menus that open it are removed "
+                    .. "too, and the menus after it move up one place.", nm)
+                if OtherProfileUsesMenus() then
+                    message = message .. "\n\n" .. EllesmereUI.L("All profiles share the menu keys, so the keys of action menus in your other profiles move too.")
+                end
                 EllesmereUI:ShowConfirmPopup({
                     title = "Delete Action Menu",
-                    message = EllesmereUI.Lf("Delete %1$s and its contents? Entries "
-                        .. "in other action menus that open it are removed "
-                        .. "too, and the menus after it move up one place.", nm),
+                    message = message,
                     confirmText = "Delete",
                     cancelText = "Cancel",
-                    onConfirm = function() DeletePalette(idx) end,
+                    -- Only the menu this asked about: a profile keybind can put
+                    -- another profile's menu at this index before the answer.
+                    onConfirm = function()
+                        if PaletteRead(idx) == pal2 then DeletePalette(idx) end
+                    end,
                 })
             end)
             itm._editBtn:SetScript("OnClick", function()
@@ -2836,8 +2909,9 @@ initFrame:SetScript("OnEvent", function(self)
                     confirmText = "Rename",
                     cancelText = "Cancel",
                     onConfirm = function(newName)
-                        local pal3 = Palette(idx)
-                        if not pal3 then return end
+                        -- Only the menu this asked about, as Delete above.
+                        local pal3 = PaletteRead(idx)
+                        if not pal3 or pal3 ~= pal2 then return end
                         newName = strtrim(newName or "")
                         -- The hub caption sits inside a small arc; longer
                         -- names run under the entries either side of it.
@@ -3099,7 +3173,9 @@ initFrame:SetScript("OnEvent", function(self)
                 if button == "MiddleButton" then
                     if self.isPlaceholder then return end
                     local palette = Palette(editPalette)
+                    local u = BeginEntryEdit()
                     if palette and ns.RemoveSlot(palette, self.index) then
+                        EllesmereUI._UndoInputEnd(u)
                         -- The entries after it move up, so an open picker's
                         -- replace index would now name another entry.
                         HidePicker()
@@ -3144,7 +3220,11 @@ initFrame:SetScript("OnEvent", function(self)
                 EndPreviewDrag()
                 if not moved or not to then return end
                 local palette = Palette(editPalette)
-                if palette and ns.MoveSlot(palette, from, to) then Refresh() end
+                local u = BeginEntryEdit()
+                if palette and ns.MoveSlot(palette, from, to) then
+                    EllesmereUI._UndoInputEnd(u)
+                    Refresh()
+                end
             end)
         end
     end
@@ -3178,6 +3258,8 @@ initFrame:SetScript("OnEvent", function(self)
             -- then stays invisible on every cache-restore path (reopening
             -- after unlock mode, /eqd) until something rebuilds the page.
             previewBlock._searchIgnore = true
+            -- Its entry edits are a barrier on purpose (BeginEntryEdit).
+            previewBlock._noUndo = true
 
             local bg = previewBlock:CreateTexture(nil, "BACKGROUND")
             bg:SetAllPoints()
@@ -3447,6 +3529,7 @@ initFrame:SetScript("OnEvent", function(self)
                 function() return "" end,
                 function(srcIdx)
                     if srcIdx == "" then return end
+                    local srcPal, dstPal = PaletteRead(srcIdx), PaletteRead(curIdx)
                     EllesmereUI:ShowConfirmPopup({
                         title   = "Apply All Settings",
                         message = EllesmereUI.Lf("Copy all settings from %1$s to %2$s?",
@@ -3454,7 +3537,12 @@ initFrame:SetScript("OnEvent", function(self)
                         disclaimer = "This overwrites this action menu's current settings. Its actions, name, and keybind are not changed.",
                         confirmText = "Apply",
                         cancelText  = "Cancel",
-                        onConfirm = function() CopyAllMenuSettings(srcIdx, curIdx) end,
+                        -- Only the menus this asked about, as Delete Action Menu.
+                        onConfirm = function()
+                            if PaletteRead(srcIdx) == srcPal and PaletteRead(curIdx) == dstPal then
+                                CopyAllMenuSettings(srcIdx, curIdx)
+                            end
+                        end,
                     })
                 end)
             EllesmereUI.RegisterWidgetRefresh(function() ddBtn._refreshLabel() end)
@@ -3478,7 +3566,6 @@ initFrame:SetScript("OnEvent", function(self)
     -- removing or reordering entries changes the list.
     local function BuildDefaultRow(parent, y)
         local PPQ = EllesmereUI.PanelPP
-        local palIdx = editPalette
         local ROW_H = 40
         if EllesmereUI._prebuilding then return ROW_H end
         local contentPad = EllesmereUI.CONTENT_PAD or 45
@@ -3492,13 +3579,14 @@ initFrame:SetScript("OnEvent", function(self)
             wipe(order)
             values[0] = EllesmereUI.L("None")
             order[1] = 0
-            local pal = Palette(palIdx)
+            local pal = Palette(editPalette)
             for i, slot in ipairs(pal and pal.slots or {}) do
                 if slot.kind ~= "palette" then
                     local _, name = ns.SlotDisplay(slot)
-                    values[i] = name and EllesmereUI.L(name)
+                    local key = PosKey(pal, i)
+                    values[key] = name and EllesmereUI.L(name)
                         or EllesmereUI.Lf("Action %1$s", i)
-                    order[#order + 1] = i
+                    order[#order + 1] = key
                 end
             end
         end
@@ -3508,11 +3596,17 @@ initFrame:SetScript("OnEvent", function(self)
         local dd = EllesmereUI.BuildDropdownControl(
             rowFrame, DD_W, rowFrame:GetFrameLevel() + 2, values, order,
             function()
-                local pal = Palette(palIdx)
-                return (pal and ns.DefaultCell(pal.slots)) or 0
+                local pal = Palette(editPalette)
+                local i = pal and ns.DefaultCell(pal.slots)
+                return i and PosKey(pal, i) or 0
             end,
-            function(i)
-                ns.SetDefaultSlot(Palette(palIdx), i ~= 0 and i or nil)
+            function(key)
+                local pal, at = Palette(editPalette), nil
+                for i = 1, MAX_SLOTS do
+                    if PosKey(pal, i) == key then at = i end
+                end
+                -- The key of an entry that is gone changes nothing (0: None).
+                if at or key == 0 then ns.SetDefaultSlot(pal, at) end
                 Refresh()
             end)
         EllesmereUI.RegisterWidgetRefresh(function()
@@ -3538,12 +3632,25 @@ initFrame:SetScript("OnEvent", function(self)
         -- The search index prebuild leaves no page behind for the watcher to
         -- keep current, so the watcher waits for the first live build.
         if not EllesmereUI._prebuilding then EnsureBindWatcher() end
+        -- Which palette is being edited is panel-session state, but the profile
+        -- under it can change without one: switching to a profile that holds
+        -- fewer palettes repoints the data with no reload, and the module reset
+        -- leaves a single palette behind. Clamped here rather than at each
+        -- reader because Palette, ACfg and ASet all go through
+        -- ns.EnsurePalette, which would CREATE the out-of-range palette and
+        -- bank that junk in the profile the user has just moved to.
+        local paletteCount = PaletteCount()
+        if editPalette > paletteCount then editPalette = paletteCount end
+
         -- The rows edit the selected action menu: undo selects a step's menu again.
+        -- A menu is kept as its table, not its number (a delete moves the menus after it).
         do
             local cur = editPalette
             local pal = PaletteRead(cur)
-            EllesmereUI._UndoView("palette:" .. cur, function()
-                if PaletteRead(cur) then editPalette = cur end
+            EllesmereUI._UndoView("palette:" .. tostring(pal or cur), function()
+                for i = 1, PaletteCount() do
+                    if pal and PaletteRead(i) == pal then editPalette = i; break end
+                end
             end, (pal and pal.name) or AutoName(cur))
         end
 
@@ -3561,16 +3668,6 @@ initFrame:SetScript("OnEvent", function(self)
         -- What this build assumed about nest presence; Refresh compares
         -- against it and escalates to a rebuild when it flips.
         builtWithNest = HasAnyNest()
-
-        -- Which palette is being edited is panel-session state, but the profile
-        -- under it can change without one: switching to a profile that holds
-        -- fewer palettes repoints the data with no reload, and the module reset
-        -- leaves a single palette behind. Clamped here rather than at each
-        -- reader because Palette, ACfg and ASet all go through
-        -- ns.EnsurePalette, which would CREATE the out-of-range palette and
-        -- bank that junk in the profile the user has just moved to.
-        local paletteCount = PaletteCount()
-        if editPalette > paletteCount then editPalette = paletteCount end
 
         local centerValues = { CURSOR = "Cursor", SCREEN = "Fixed Position" }
         local centerOrder  = { "CURSOR", "SCREEN" }
@@ -3668,6 +3765,8 @@ initFrame:SetScript("OnEvent", function(self)
             local key = Cfg("confirmKey")
             return type(key) == "string" and key ~= ""
         end
+        -- Whether this build carries the Menu Cancel Action row below.
+        local builtWithSelectKey = HasSelectKey()
         row, h = W:DualRow(parent, y,
             -- A label half, like the keybind row above: the control underneath
             -- is the same bespoke listening button, attached after the row.
@@ -3690,8 +3789,9 @@ initFrame:SetScript("OnEvent", function(self)
             end,
             -- "" rather than nil for an unbind: the profile default is a string,
             -- and a nil would simply be re-merged from the defaults table.
-            -- RefreshPage as well as Refresh: Toggle Menu Open beside this
-            -- takes its disabled state from whether a key is bound.
+            -- The Menu Cancel Action row exists only while a key is bound, so
+            -- the first bind and the unbind rebuild the page. A change of key
+            -- keeps the rows and only refreshes.
             commit = function(chord)
                 local holder = OverrideOwner(chord)
                 if holder then
@@ -3699,8 +3799,11 @@ initFrame:SetScript("OnEvent", function(self)
                     return
                 end
                 Set("confirmKey", chord or "")
-                Refresh()
-                EllesmereUI:RefreshPage()
+                if HasSelectKey() ~= builtWithSelectKey then
+                    RebuildPage()
+                else
+                    Refresh()
+                end
             end,
             -- A bare mouse button is the point of this one. See BuildKeybindButton.
             plainMouse = true,
@@ -3713,10 +3816,10 @@ initFrame:SetScript("OnEvent", function(self)
         -- is nowhere near Escape, which is the whole of the request behind it.
         -- Shown only once the Select key exists: cancelling is a gesture of
         -- the kept-open flow that key unlocks, so before it the row is noise.
-        -- The Select commit above already RefreshPage()s on bind/unbind, which
-        -- is what brings this row in and out. A cancelKey bound earlier stays
+        -- The Select commit above rebuilds the page on bind/unbind, which is
+        -- what brings this row in and out. A cancelKey bound earlier stays
         -- stored while hidden and returns with the row.
-        if HasSelectKey() then
+        if builtWithSelectKey then
             row, h = W:DualRow(parent, y,
                 { type="label", text="Menu Cancel Action" }, { type="label", text="" })
             BuildKeybindButton(row._leftRegion, {
