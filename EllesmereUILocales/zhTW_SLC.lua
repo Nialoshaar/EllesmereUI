@@ -658,7 +658,6 @@ L["Remove %s from the run? Its holder no longer has it in their bags.\n\nIt stay
 L["Remove %s from the run? Its trade window has ended.\n\nIt stays in this list, marked Removed, and leaves every raider's window. Right-click it again to restore it."] = "要將 %s 從此次分裝中移除嗎？其交易時限已結束。\n\n它會保留在此清單中並標記為「已移除」，同時從每位團員的視窗中消失。再次右鍵點擊即可恢復。"
 L["Remove alt?"] = "移除分身？"
 L["Remove from run?"] = "從分裝中移除？"
-L["Removed"] = "已移除"
 L["Removes %s for everyone."] = "為所有人移除 %s。"
 L["Removes %s from %s."] = "將 %s 從 %s 中移除。"
 L["Request session start"] = "請求開始分裝"
@@ -775,7 +774,6 @@ L["Start request declined: you are not on the council."] = "開始請求被拒�
 L["Start run"] = "開始分裝"
 L["Start session"] = "開始分裝"
 L["Start sessions themselves"] = "自行開始分裝"
-L["State"] = "狀態"
 L["Stop tracking %s as owed to %s?\n\nIt can no longer be traded. History is left alone - this only removes it from Loot to Trade."] = "要停止將 %s 作為待交付給 %s 的物品追蹤嗎？\n\n它已無法交易。歷史記錄保持不變 - 這只會將其從「待交易戰利品」中移除。"
 L["Stop tracking %s as owed to %s?\n\nThe item stays in your bags and history is left alone - this only removes it from Loot to Trade."] = "要停止將 %s 作為待交付給 %s 的物品追蹤嗎？\n\n該物品仍在你的背包中，歷史記錄保持不變 - 這只會將其從「待交易戰利品」中移除。"
 L["Stored by name, so it is matched as typed. The next time this player is in your group it becomes a permanent id and survives a rename or a realm transfer."] = "按名字儲存，因此按輸入內容符合。此玩家下次出現在你的隊伍中時，會轉為永久 ID，改名或轉服後依然有效。"
@@ -1233,6 +1231,11 @@ L["|cff478cebSimpleLootCouncil|r loaded.  |cff73716C/slc|r for options."] = "|cf
 -- == Autoroll and response-button notices, from the Simple Loot Council standalone translations ==
 L["A player who picks this response gets a roll on the council table automatically."] = "選擇此回應的玩家會自動在議會表中獲得一次擲骰。"
 L["Autoroll"] = "自動擲骰"
+L["%s (note required)"] = "%s（需要備註）"
+L["'%s' needs a note. Whisper your answer again with a note after the keyword."] = "'%s' 需要備註。請在關鍵字後加上備註，重新密語回覆。"
+L["A note is required for this response button"] = "此回應按鈕需要備註"
+L["A player cannot pick this response for an item until they have entered a note for it."] = "玩家必須先為該物品填寫備註，才能選擇此回應。"
+L["Require Note"] = "需要備註"
 L["Response buttons locked while loot session is active"] = "分裝進行期間，回應按鈕已鎖定"
 L["Your untouched response buttons now read in your language. Buttons you renamed, recoloured or added were kept."] = "未修改的回應按鈕現已顯示為你的語言。你重新命名、重新著色或新增的按鈕已保留。"
 

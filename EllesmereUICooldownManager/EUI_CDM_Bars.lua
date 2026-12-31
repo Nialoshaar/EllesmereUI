@@ -1404,6 +1404,7 @@ LayoutCDMBar = function(barKey)
 
             local fd = _getFD(icon)
             if fd then
+                fd._cdmIconScale = iconScale
                 fd._cdmAnchor = { "TOPLEFT", frame, "TOPLEFT", anchorX, anchorY }
             end
             icon:SetPoint("TOPLEFT", frame, "TOPLEFT", anchorX, anchorY)
@@ -1532,6 +1533,7 @@ LayoutCDMBar = function(barKey)
             -- Stamp BEFORE SetPoint so the synchronous hook sees the new anchor and treats our own SetPoint as a no-op.
             local fd = _getFD(icon)
             if fd then
+                fd._cdmIconScale = iconScale
                 fd._cdmAnchor = { anchorPt, frame, anchorRelPt, anchorX, anchorY }
             end
             icon:SetPoint(anchorPt, frame, anchorRelPt, anchorX, anchorY)
@@ -1645,8 +1647,12 @@ function ns.SetCdStateShiftHidden(fc, shiftHidden)
     if (fc._cdStateShiftHidden or false) == shiftHidden then return end
     fc._cdStateShiftHidden = shiftHidden
     -- Overflow-diverted frames render on the target bar, so the gap-close relayout must hit the
-    -- bar the frame is actually laid out on. Normally unreachable for diverted frames (Phase 3b's no-op rule), but a one-reanchor window exists after a shift effect is first configured.
+    -- bar the frame is actually laid out on.
     ns.QueueShiftLayout(fc._overflowLayoutBar or fc.barKey)
+    -- Max Icons counts the icons in the layout alone, so one joining or leaving moves the
+    -- cut: a bar whose overflow is running is divided again (Phase 3b of the reanchor).
+    local running = ns._cdmOverflowBars
+    if running and running[fc.barKey] then ns.QueueReanchor() end
 end
 
 -- The relayout a layout-dropped icon needs when it joins or leaves its bar's

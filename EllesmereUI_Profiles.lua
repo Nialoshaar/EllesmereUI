@@ -253,6 +253,8 @@ local PRIVATE_ADDON_KEYS = {
     ["EllesmereUIDataBars"] = { "characters" },  -- gold record -> EllesmereUIDB.goldLedger
     ["EllesmereUIQoL"]      = { "chars" },       -- upgrade calc -> EllesmereUIDB.chars[guid].upgradeCalc
 }
+-- Read-only; Compare Profiles leaves these keys out of its counts.
+EllesmereUI._PrivateAddonKeys = PRIVATE_ADDON_KEYS
 
 -- Settings a shared string never carries, though the player's own backups
 -- keep them (BackupExport): switches that act on the importer's items. A
@@ -963,6 +965,8 @@ local function SnapshotUnlockLayout()
     end
     return snap
 end
+-- Read-only; Compare Profiles counts the active profile's live links with it.
+EllesmereUI._SnapshotUnlockLayout = SnapshotUnlockLayout
 
 --- The default links of a new install, where none is set: each unit frame cast bar
 --- under its frame, at the frame's width. Given the anchor and the width match table.
@@ -2577,7 +2581,11 @@ do
         "reskinQueueButton", "queueButtonSize", "queueButtonIconSize",
         "queueButtonBorderSize", "queueButtonCornerRadius", "queueButtonPulse",
         "queueButtonBgColor", "queueButtonBorderColor",
-        "reskinWidgetBars", "widgetBarMinSize", "reskinExtraActionButton",
+        "reskinLossOfControl", "locHideBg", "locHideGlow", "locHideSeconds",
+        "locCroppedIcon", "locLayout", "locSpacing", "locTimerOnIcon",
+        "reskinGhostFrame", "reskinCaptureBars",
+        "reskinWidgetBars", "widgetBarMinSize", "widgetBarRounded",
+        "reskinExtraActionButton",
         "reskinTimerBars", "timerBarsTexture", "timerBarsFillMode",
         "timerBarsFillColor", "timerBarsFillOpacity", "timerBarsBgColor",
         "timerBarsBgOpacity", "timerBarsTypeColors", "timerBarsBreathColor",
@@ -2585,7 +2593,7 @@ do
         "timerBarsTextSize", "timerBarsTextColor", "timerBarsTextX",
         "timerBarsTextY", "timerBarsWidth", "timerBarsHeight",
         "timerBarsCornerRadius", "timerBarsCornerMask",
-        "popupMenuButtonBackgroundColor", "popupMenuButtonTextColorMode",
+        "popupMenuBackgroundColor", "popupMenuButtonBackgroundColor", "popupMenuButtonTextColorMode",
         "popupMenuButtonTextColor",
         -- Rounded Buttons (unset = on): the window skins' and Blizzard popups' buttons
         "roundedButtons",
@@ -2634,7 +2642,7 @@ do
         "gossipQuestTextScale", "questBlizzardStyling", "mapQuestLogBlizzardStyling",
         "reskinDelves", "reskinSocialUI",
         "reskinQueueStatus", "reskinDelvePicker", "reskinPlayerChoice",
-        "reskinTrade", "reskinFlagCarriers", "reskinItemText", "reskinFlightMap",
+        "reskinTrade", "reskinFlagCarriers", "reskinPVPScoreboard", "reskinItemText", "reskinFlightMap",
         -- The per-look window slots ride with the enables they describe.
         "windowSkinStyleSlots",
         "blizzWindowSkinStyles", "blizzWindowModernDefault", "blizzWindowBackground",
@@ -3262,6 +3270,10 @@ local FULL_EXPORT_EXCLUDED = {
     lootSparklesSoftWas   = true, -- the game's soft interact CVars before Sparkles' hold
     lootSparklesSoftOff   = true, -- the soft interact CVars the player changed since a Sparkles kind was turned on
     lootSparklesPlateWas  = true, -- the game's object nameplate distance before Sparkles raised it while moving
+    -- Compare & Import: its two tours stay for the importer, the map window stays where it was dragged
+    compareTourSeen       = true,
+    compareMapTourSeen    = true,
+    compareMapPos         = true,
     -- Opened inline cogs: their notification dots stay for the importer
     cogSeen               = true,
     -- A retired Quest Tracker development switch an account may still hold
@@ -5958,8 +5970,8 @@ do
         EllesmereUI:ShowConfirmPopup({
             title       = "Go Back to Your Last Profile?",
             message     = EllesmereUI.IS_FOREVER
-                and EllesmereUI.Lf("This class has no assigned profile. Go back to \"%1$s\", or stay on \"%2$s\"? Your answer counts for all characters. You can change it on the Profiles page.", fallback, current)
-                or EllesmereUI.Lf("This spec has no assigned profile. Go back to \"%1$s\", or stay on \"%2$s\"? Your answer counts for all characters. You can change it on the Profiles page.", fallback, current),
+                and EllesmereUI.Lf("This class has no assigned profile. Go back to \"%1$s\", or stay on \"%2$s\"? Your answer counts for all characters. You can change it in Global Settings.", fallback, current)
+                or EllesmereUI.Lf("This spec has no assigned profile. Go back to \"%1$s\", or stay on \"%2$s\"? Your answer counts for all characters. You can change it in Global Settings.", fallback, current),
             confirmText = "Go Back",
             cancelText  = "Stay",
             outsidePanel = true,
